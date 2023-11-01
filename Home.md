@@ -35,7 +35,7 @@ Programmers writing web service calls in any programming language should be able
 
 All of these are completely orthogonal to the actual business logic of any mid or large business application, yet are needed everytime. The aim behind Alya was to standardise one good answer to each of these questions, and free the programmer's mind to let her focus on the actual business logic.
 
-This means that we have One True Alya Way to do most of these things. We accept call requests in JSON, not in XML. Responses from calls always carry their data payload in a specific format, and carry errors in another format. These are embedded in the design of Alya and are not flexible. We have about a decade of writing web service calls to say that the Alya Way to do things makes for robust and efficient applications.
+This means that we have One True Alya Way to do most of these things. We accept call requests in JSON, not in XML. Responses from calls always carry their data payload in a specific format, and carry errors in another format. User session tracking is done using OAuth2, *via* Keycloak, and not through any cookies and a `sessions` table. These are embedded in the design of Alya and are not flexible. We have about a decade of writing web service calls to say that the Alya Way to do things makes for robust and efficient applications.
 
 ## Open source
 
