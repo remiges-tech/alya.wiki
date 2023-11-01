@@ -2,7 +2,7 @@
 
 Remiges Alya is an open source web services development framework for Go programmers. It allows programmers to rapidly write web service calls as per our standards and conventions.
 
-## Why do we need it?
+## Why is Alya needed
 
 The proven and powerful, [Gin](https://gin-gonic.com/) framework for writing web service calls in Go is already very popular. We have built Alya on top of Gin, without modifying Gin. Alya is necessary because it provides lots of helper functions and other hooks to allow the programmer to build secure, bug-free web service calls without having to re-invent various wheels. All these things could have been developed by you too, but it makes no sense developing this set of components for every project. What we have added:
 * middleware which plugs into Gin and intercepts each incoming request and validates the token against [Remiges IDshield](https://github.com/remiges-tech/idshield/wiki) or [Keycloak](https://www.keycloak.org/). Token validation is therefore automatic, and uses Redis to cache valid tokens if Redis is available, reducing load on IDshield. If the token is invalid, the call does not even reach the business logic.
