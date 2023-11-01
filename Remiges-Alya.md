@@ -1,5 +1,3 @@
-# Remiges Alya
-
 Remiges Alya is an open source web services development framework for Go programmers. It allows programmers to rapidly write web service calls as per our standards and conventions.
 
 ## Why is Alya needed
