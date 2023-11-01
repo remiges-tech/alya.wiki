@@ -20,6 +20,12 @@ Alya requires Gin and the validator library -- these are mandatory. The followin
 * [Redis](https://redis.io/) for a variety of performance enhancing caching
 * [RabbitMQ](https://rabbitmq.com) in case you wish to use the support for long-running queries and batch processing
 
+Alya today is available only for Go programmers. The roadmap includes releasing a second version on Java SpringBoot. This version will use Java native frameworks in place of Gin and the Validator library.
+
 ## Open source
 
-Remiges Alya is the intellectual property of [Remiges Technologies Pvt Ltd](https://remiges-tech.com), a private limited company controlled under the Companies Act 2013 (MCA), India. It is being made available to you under the terms of the [Creative Commons BY-SA licence](https://creativecommons.org/licenses/by-sa/4.0/legalcode.en)
+Remiges Alya is the intellectual property of Remiges Technologies Pvt Ltd. It is being made available to you under the terms of the [Creative Commons BY-SA licence](https://creativecommons.org/licenses/by-sa/4.0/legalcode.en)
+
+## Remiges Technologies 
+
+[Remiges Technologies Pvt Ltd](https://remiges.tech) ("Remiges") is a private limited company incorporated in India and controlled under the Companies Act 2013 (MCA), India. 
