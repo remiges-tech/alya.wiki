@@ -19,3 +19,7 @@ Alya requires Gin and the validator library -- these are mandatory. The followin
 * [Remiges Rigel](https://github.com/remiges-tech/rigel/wiki) for configuration information
 * [Redis](https://redis.io/) for a variety of performance enhancing caching
 * [RabbitMQ](https://rabbitmq.com) in case you wish to use the support for long-running queries and batch processing
+
+## Open source
+
+Remiges Alya is the intellectual property of [Remiges Technologies Pvt Ltd](https://remiges-tech.com), a private limited company controlled under the Companies Act 2013 (MCA), India. It is being made available to you under the terms of the [Creative Commons BY-SA licence](https://creativecommons.org/licenses/by-sa/4.0/legalcode.en)
