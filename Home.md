@@ -19,8 +19,23 @@ Alya requires Gin and the validator library -- these are mandatory. The followin
 * [Remiges Rigel](https://github.com/remiges-tech/rigel/wiki) for configuration information
 * [Redis](https://redis.io/) for a variety of performance enhancing caching
 * [RabbitMQ](https://rabbitmq.com) in case you wish to use the support for long-running queries and batch processing
+* [sqlc](https://sqlc.dev/) for accessing relational databases. This is only necessary if your application needs an RDB.
 
 Alya today is available only for Go programmers. The roadmap includes releasing a second version on Java SpringBoot. This version will use Java native frameworks in place of Gin and the Validator library.
+
+## The philosophy
+
+Programmers writing web service calls in any programming language should be able to spend most of their time writing business logic. They should not have to spend time
+* implementing a `user` table and writing user-add, user-delete operations, password-change operations
+* designing an authorisation framework and a `roles` table
+* ensuring that their regex validates phone numbers or credit card numbers, *etc*
+* thinking up a way to log the application's activities
+* parsing the input request JSON for mandatory and optional fields, validating each parameter
+* struggling with asynchronous threads and batch tracking to implement long-running reports and queries
+
+All of these are completely orthogonal to the actual business logic of any mid or large business application, yet are needed everytime. The aim behind Alya was to standardise one good answer to each of these questions, and free the programmer's mind to let her focus on the actual business logic.
+
+This means that we have One True Alya Way to do most of these things. We accept call requests in JSON, not in XML, say. Responses from calls always carry their data payload in a specific format, and carry errors in another format. These are embedded in the design of Alya and are not flexible. We have about a decade of writing web service calls to say that the Alya Way to do things makes for robust and efficient applications.
 
 ## Open source
 
