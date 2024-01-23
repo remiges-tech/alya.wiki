@@ -21,9 +21,10 @@ The steps will be as follows:
 This table will contain
 * `id`: mandatory, a unique ID of the request or batch. Typically, this will be a UUID which the WSC will generate and insert
 * `app`: mandatory, enum, identifying the application which this request belongs to
-* `op`: mandatory, enum, and the list of values here correspond to the set of different processing functions which are triggered by this framework. If the application has three types of slow queries, then this field will have one of the three values corresponding to them. `op` means `operation`, and identifies which operation this request is asking to be performed.
+* `op`: mandatory, string, which names one of the different processing functions which are registered with this framework. (A processing function may be registered with the framework by a call to `Alya.SlowQ.RegisterProcessor()` by the application code.) If the application has three types of slow queries, then this field will have one of their three names. `op` means `operation`, and identifies which operation this request is asking to be performed. These operation names will be single-word, all-lower-case, corresponding to the syntax rules of identifiers in modern PL.
 * `input`: mandatory, a JSON block containing the input parameters passed by the client to the WSC. May be an empty JSON block.
 * `context`: mandatory, a JSON block containing the user identity information and other context information if any. May be empty block.
+* `status`: mandatory, enum, may have one of the values `queued`, `inprog`, `success`, or `failed`. Initially, a new record will have the value `queued`. When a processing function picks up the request, the status will change to `inprog`. And so on.
 * `reqat`: mandatory, timestamp specifying the time at which the WSC enqueues this request and inserts this record in this table
 * `doneat`: initially `NULL`, later contains the timestamp at which this operation is completed by the asynchronous processing function
 * `res`: initially `NULL`, the JSON block holding the results of the operation. Any result too big to fit into a "reasonable sized" WSC response will go into objects in an object store
