@@ -8,9 +8,9 @@ The basic apparatus in Alya for supporting slow queries will be a set of asynchr
 
 The steps will be as follows:
 1.  When a client application invokes a WSC which is implemented as a slow query, this WSC will do the following:
-  1.  Insert a new record in the `batches` table with a unique ID. This is called a "request ID".
-  1.  Push a message into the work queue with all the parameters from the request, plus any additional context parameters like the identity of the user who invoked the WSC
-  1.  Respond to the caller with a response which includes the request ID, and asks the caller to "try later".
+    1.  Insert a new record in the `batches` table with a unique ID. This is called a "request ID".
+    1.  Push a message into the work queue with all the parameters from the request, plus any additional context parameters like the identity of the user who invoked the WSC
+    1.  Respond to the caller with a response which includes the request ID, and asks the caller to "try later".
 1.  The client application then keeps polling the WSC every several seconds, supplying the request ID instead of the original parameters
 1.  In the meanwhile the message in the work queue is picked up by one of the asynchronous processing threads in one of the Alya instances in the cluster, and this thread then looks at the message "type" and calls the handler function for that "type" of jobs.
 1.  The asynchronous thread at some point finishes processing the request, and the handler function updates the record in the `batches` table with the appropriate results. Optionally, it also creates a blob, stores it in the object store, and notes the ID of this blob in the `batches` record
