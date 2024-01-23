@@ -24,6 +24,9 @@ This table will contain
 * `id`: mandatory, a unique ID of the request or batch. Typically, this will be a UUID which the WSC will generate and insert
 * `app`: mandatory, enum, identifying the application which this request belongs to
 * `op`: mandatory, string, which names one of the different processing functions which are registered with this framework. (A processing function may be registered with the framework by a call to `Alya.SlowQ.RegisterProcessor()` by the application code.) If the application has three types of slow queries, then this field will have one of their three names. `op` means `operation`, and identifies which operation this request is asking to be performed. These operation names will be single-word, all-lower-case, corresponding to the syntax rules of identifiers in modern PL.
+* `status`: mandatory, enum, may have one of the values `queued`, `inprog`, `success`, or `failed`. Initially, a new record will have the value `queued`. When a processing function picks up one of the rows in `batchrows` corresponding to this batch, the status will change to `inprog`. The value will be changed to `success` after all the rows have been completed and there are zero errors, and will be set to `failed` after all the rows have been completed and even one row has `status == failed`.
+* `reqat`: mandatory, timestamp specifying the time at which the WSC enqueues this request and inserts this record in this table
+* `doneat`: initially `NULL`, contains the timestamp at which all rows of this operation are completed by the asynchronous processing function
 
 ## The `batchrows` table
 
