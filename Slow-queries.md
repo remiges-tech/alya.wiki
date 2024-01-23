@@ -44,6 +44,18 @@ This table will contain
 * `blobs`: initially `NULL`, an array of words. Each word is the ID of an object in the system object store. These objects form part of the operation output. There may be no `blobs` associated with this operation, so this field may remain `NULL`.
 * `doneby`: initially `NULL`, a string in some format which indicates the server or container or Alya instance which processed this row.
 
+# Message format for work queue
+
+The messages queued in the work queue will contain the following fields
+* `app`: as in `batches`: a one-word string
+* `op`: as in `batches`: a one-word string
+* `batch`: a batch ID: string
+* an array of rows, where each row contains
+  * `line`: a line number
+  * `input`: a binary block of data carrying data which only makes sense to the processing function
+  * `context`: another binary block of data, ditto
+
+
 # Client API
 
 This API defines the functions exported by the Go library which will be used by the WSC to submit a slow query to Alya, query Alya about the status of a request, submit a batch (lots of rows), query Alya about the status of the batch. It also contains the signature of the processing function which Alya will call *via* its asynchronous processing threads to actually get the processing done.
@@ -53,9 +65,21 @@ This API defines the functions exported by the Go library which will be used by 
 **Request**
 
 ``` golang
-func S SlowQuery Submit(op string, inputJSON string, inputraw any, contextJSON string, contextraw any)
+func S SlowQuery Submit(app string, op string, inputJSON string, inputraw any, contextJSON string, contextraw any)
         (reqID string, err error)
 ```
+where all the parameters are mandatory.
+* `app`: gives the one-word name of the application whose processing function is to be invoked
+* `op`: gives the name or label of the operation. Alya will invoke the processing function associated with this name or label.
+* `inputJSON`: gives the JSON version of the data to be sent to the processing function. This JSON block will be stored in the `batchrows` table, and will never reach the processing function.
+* `inputraw`: gives the raw Go `struct` to be sent to the processing function. This raw data will not be used by `SlowQuery.Submit()` -- it will be passed untouched *via* the message bus to the processing function as its input.
+* `contextJSON`, `contextraw`: used in ways analogous to `inputJSON` and `inputraw`.
+* return value `reqID`: if all goes well, the function will return a unique string ID of the queued request
+* return value `err`: error if any, as per the Go convention
+
+**Processing**
+
+This function will write a record in `batches`, a record in `batchrows`, and queue a message in the message bus work queue. This message will carry `app`, `op`, `inputraw` and `contextraw`.
 
 ## `Alya.SlowQuery.Done()`
 
