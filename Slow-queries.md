@@ -24,6 +24,8 @@ This table will contain
 * `id`: mandatory, a unique ID of the request or batch. Typically, this will be a UUID which the WSC will generate and insert
 * `app`: mandatory, enum, identifying the application which this request belongs to
 * `op`: mandatory, string, which names one of the different processing functions which are registered with this framework. (A processing function may be registered with the framework by a call to `Alya.SlowQ.RegisterProcessor()` by the application code.) If the application has three types of slow queries, then this field will have one of their three names. `op` means `operation`, and identifies which operation this request is asking to be performed. These operation names will be single-word, all-lower-case, corresponding to the syntax rules of identifiers in modern PL.
+* `context`: mandatory, a JSON block containing the user identity information and other context information if any. May be empty block.
+* `batchfile`: optional, string. May be any string, Alya does not process this data. It is useful to store the name of a physical file or any other string to identify a physical file, email, or data block submitted to the application from some external source to trigger this batch.
 * `status`: mandatory, enum, may have one of the values `queued`, `inprog`, `success`, or `failed`. Initially, a new record will have the value `queued`. When a processing function picks up one of the rows in `batchrows` corresponding to this batch, the status will change to `inprog`. The value will be changed to `success` after all the rows have been completed and there are zero errors, and will be set to `failed` after all the rows have been completed and even one row has `status == failed`.
 * `reqat`: mandatory, timestamp specifying the time at which the WSC enqueues this request and inserts this record in this table
 * `doneat`: initially `NULL`, contains the timestamp at which all rows of this operation are completed by the asynchronous processing function
@@ -35,7 +37,6 @@ This table will contain
 * `batch`: mandatory, string, the ID from the `batches` table
 * `line`: mandatory, integer, giving the line number of this row from an input batchfile, in case a batchfile was used to fire the batch. In the case of single slow queries, this value will be `0`.
 * `input`: mandatory, a JSON block containing the input parameters passed by the client to the WSC. May be an empty JSON block.
-* `context`: mandatory, a JSON block containing the user identity information and other context information if any. May be empty block.
 * `status`: mandatory, enum, may have one of the values `queued`, `inprog`, `success`, or `failed`. Initially, a new record will have the value `queued`. When a processing function picks up the request, the status will change to `inprog`. And so on.
 * `reqat`: mandatory, timestamp specifying the time at which the WSC enqueues this request and inserts this record in this table
 * `doneat`: initially `NULL`, later contains the timestamp at which this operation is completed by the asynchronous processing function
@@ -50,11 +51,10 @@ The messages queued in the work queue will contain the following fields
 * `app`: as in `batches`: a one-word string
 * `op`: as in `batches`: a one-word string
 * `batch`: a batch ID: string
-* an array of rows, where each row contains
-  * `line`: a line number
-  * `input`: a binary block of data carrying data which only makes sense to the processing function
-  * `context`: another binary block of data, ditto
-
+* `context`: a binary block of data carrying context information about the request (*e.g.* the ID of the calling user, *etc*)
+* an array where each element contains
+  * `line`: a line number, an integer
+  * `input`: a binary block of data carrying information which only makes sense to the processing function
 
 # Client API
 
@@ -80,7 +80,7 @@ All the parameters are mandatory.
 
 **Processing**
 
-This function will generate a unique batch ID, write a record in `batches`, a record in `batchrows`, and queue a message in the message bus work queue. This message will carry `app`, `op`, the batch ID, and one element in its data array with `line` set to `0`, `inputraw` and `contextraw` from the input parameters.
+This function will generate a unique batch ID, write a record in `batches`, a record in `batchrows`, and queue a message in the message bus work queue. This message will carry `app`, `op`, the batch ID and `contextraw`, and one element in its data array with `line` set to `0`, `inputraw` from the input parameters.
 
 **Response**
 
@@ -90,7 +90,7 @@ It will respond with the batch ID or request ID.
 
 ``` golang
 func S SlowQuery Done(reqID string)
-            (trylater bool, isok bool, resultJSON string, blobs []string, messages []AlyaMessage_t, err error)
+            (trylater bool, resultJSON string, blobs []string, messages []AlyaMessage_t, err error)
 ```
 
 **Request**
@@ -104,18 +104,34 @@ The function will check the record in `batches` to see if `status` is `success` 
 **Response**
 
 The output parameters will be defined depending on whether `trylater` is `true` or `false`. If it is `true, then none of the other parameters will carry useful data. If it is `false`, then
-* `isok` will carry `true` if the call succeeded with zero errors, `false` otherwise
 * `resultJSON` will carry a JSON data structure which will be unmarshalled by the caller to extract the result of the processing
 * `blobs` will be an array of zero or more one-word strings, each of which will specify a blob in the system's object store, all of which form part of the result of the query
 * `messages` will be an array of error messages in the format supported by Alya. This array will be empty if there is no error.
-* `err` will carry an error status as per Go convention
+* `err` will carry an error status as per Go convention. If the `status` field of the `batches` record has `success`, then this parameter will indicate the error-free status. Otherwise, it will indicate the failure status.
 
 ## `Alya.SlowQuery.Abort()`
 
 
 ## `Alya.Batch.Submit()`
 
+``` golang
+type BatchInput_t struct {
+    lineno int
+    inputJSON string
+    inputraw any
+}
+func B Batch Submit(app string, op string, contextJSON string, contextraw any, batchinput []BatchInput_t)
+        (reqID string, err error)
+```
+where
+* `app`, `op`, `contextJSON` and `contextraw` are the same as for `SlowQuery.Submit()`
+* `batchinput` contains all the data for all the rows of the batch
 
+**Processing**
+
+This function will generate a unique batch ID, write a record in `batches`, many records in `batchrows`, and queue one or more messages in the message bus work queue to cover all the elements of `batchinput`. The rows in `batchrows` will carry `line` and `inputJSON` from the corresponding elements of `batchinput`. The messages queued into the work queue will each carry `app`, `op`, the batch ID, `contextraw`, and (typically) many elements in their data arrays. Each element in the array of each message will have `line` and `inputraw` set to the values from the corresponding elements in the `batchinput` array.
+
+The number of messages generated from one batch depends on the size of data in each element of `batchinput` and various global configuration parameters. Each message is called a block or chunk. A batch, when submitted, gives rise to many chunks, and each chunk may be processed by a different processing function running in a different asynchronous thread on a different instance of Alya. Thus is the load distributed and thus is Alya able to deliver horizontal scalability.
 
 ## `Alya.Batch.Done()`
 
