@@ -62,13 +62,14 @@ This API defines the functions exported by the Go library which will be used by 
 
 ## `Alya.SlowQuery.Submit()`
 
-**Request**
-
 ``` golang
 func S SlowQuery Submit(app string, op string, inputJSON string, inputraw any, contextJSON string, contextraw any)
         (reqID string, err error)
 ```
-where all the parameters are mandatory.
+
+**Request**
+
+All the parameters are mandatory.
 * `app`: gives the one-word name of the application whose processing function is to be invoked
 * `op`: gives the name or label of the operation. Alya will invoke the processing function associated with this name or label.
 * `inputJSON`: gives the JSON version of the data to be sent to the processing function. This JSON block will be stored in the `batchrows` table, and will never reach the processing function.
@@ -79,10 +80,35 @@ where all the parameters are mandatory.
 
 **Processing**
 
-This function will write a record in `batches`, a record in `batchrows`, and queue a message in the message bus work queue. This message will carry `app`, `op`, `inputraw` and `contextraw`.
+This function will generate a unique batch ID, write a record in `batches`, a record in `batchrows`, and queue a message in the message bus work queue. This message will carry `app`, `op`, the batch ID, and one element in its data array with `line` set to `0`, `inputraw` and `contextraw` from the input parameters.
+
+**Response**
+
+It will respond with the batch ID or request ID.
 
 ## `Alya.SlowQuery.Done()`
 
+``` golang
+func S SlowQuery Done(reqID string)
+            (trylater bool, isok bool, resultJSON string, blobs []string, messages []AlyaMessage_t, err error)
+```
+
+**Request**
+
+The input parameter is self-evident
+
+**Processing**
+
+The function will check the record in `batches` to see if `status` is `success` or `failed`. If it is one of the two, it will return the data from the corresponding `batchrows` table in the format specified and set `trylater` to `false`. Else, it will return `trylater` as `true`.
+
+**Response**
+
+The output parameters will be defined depending on whether `trylater` is `true` or `false`. If it is `true, then none of the other parameters will carry useful data. If it is `false`, then
+* `isok` will carry `true` if the call succeeded with zero errors, `false` otherwise
+* `resultJSON` will carry a JSON data structure which will be unmarshalled by the caller to extract the result of the processing
+* `blobs` will be an array of zero or more one-word strings, each of which will specify a blob in the system's object store, all of which form part of the result of the query
+* `messages` will be an array of error messages in the format supported by Alya. This array will be empty if there is no error.
+* `err` will carry an error status as per Go convention
 
 ## `Alya.SlowQuery.Abort()`
 
