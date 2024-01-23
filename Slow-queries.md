@@ -48,11 +48,15 @@ This table will contain
 The `blobrows` JSON block will have a structure of this format:
 ``` json
 {
-    "outputfile": "25000,8953,\"Axis Mutual Fund\",\"2024-02-03T10:53:05Z\""
+    "outputfile": "line %d: 25000,8953,\"Axis Mutual Fund\",\"2024-02-03T10:53:05Z\""
     "errfile": ""
 }
 ```
-Basically, it will contain any collection of field names and values. All values will be text strings. The example above indicates that this row from the batch wishes to append the string `"25000,8953,\"Axis Mutual Fund\",\"2024-02-03T10:53:05Z\""` to the blob or file referred to by the logical name `"outputfile"`, and an empty string to `"errfile"`. There is no specific limit to the number of logical blobs to which lines may thus be appended.
+Basically, it will contain any collection of field names and values. All values will be text strings. The example above indicates that this row from the batch wishes to append the string
+```
+"lihe 3234: 25000,8953,\"Axis Mutual Fund\",\"2024-02-03T10:53:05Z\""
+```
+ to the blob or file referred to by the logical name `"outputfile"`, and an empty string to `"errfile"`. There is no specific limit to the number of logical blobs to which lines may thus be appended. The value `3234` in the `outputfile` line appears because Alya will replace any occurrence of `%d` with the line number of the row in the output.
 
 # Message format for work queue
 
