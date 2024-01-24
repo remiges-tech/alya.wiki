@@ -252,7 +252,7 @@ type BatchProcessor interface {
     func DoBatchJob(contextRaw any, inputRaw any)
             (status BatchStatus_t, resultJSON string, messages []AlyaMessage_t, err error)
 }
-func s SlowQuery RegisterProcessor(app string, op string, BatchProcessor)
+func s SlowQuery RegisterProcessor(app string, op string, p BatchProcessor)
             (err error)
 
 ```
