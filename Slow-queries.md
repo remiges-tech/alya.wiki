@@ -104,8 +104,6 @@ All the parameters are mandatory.
 * `contextJSON`: gives the JSON version of the context data to be used for processing the query. This JSON block will be stored in the `batchrows` table, and will never reach the processing function.
 * `contextraw`: gives the raw Go `struct` to be sent to the processing function. This raw data will not be used by `SlowQuery.Submit()` -- it will be passed untouched *via* the message bus to the processing function to give context information, *e.g.* the calling user, her authorisation credentials, the IP address she's invoking this WSC from, and any other information needed.
 * `inputJSON`, `inputraw`: used in ways analogous to `contextJSON` and `contextraw`. This is the set of fields received by the WSC in its request, which will directly be useful for processing the request.
-* return value `reqID`: if all goes well, the function will return a unique string ID of the queued request
-* return value `err`: error if any, as per the Go convention
 
 **Processing**
 
@@ -113,7 +111,10 @@ This function will generate a unique batch ID, write a record in `batches`, a re
 
 **Response**
 
-It will respond with the request ID (which in this case is what we store in `batches` and `batchrows` as batch ID).
+* `reqID`: if all goes well, the function will return a unique string ID of the queued request
+* `err`: error if any, as per the Go convention
+
+The `err` object will carry various errors including errors in the input parameters, errors due to component failure (*e.g.* database access failure, *etc*) and so on.
 
 ## `Alya.SlowQuery.Done()`
 
@@ -149,11 +150,10 @@ NOTE: if `batches.status` is `success`, `failed` or `aborted` and no REDIS recor
 
 **Response**
 
-The output parameters will be defined depending on whether `trylater` is `true` or `false`. If it is `true`, then none of the other parameters will carry useful data. If it is `false`, then
-* `aborted` will be set to `true` if it is found that the request was aborted by a call to `SlowQuery.Abort()`. An abort due to a system error does not result in the status being set to `aborted`.
-* `resultJSON` will carry a JSON data structure which will be unmarshalled by the caller to extract the result of the processing. It's possible that some of the fields in `resultJSON` may be object IDs in the object store, in case the processing function generated big data objects like reports as output.
+The output parameters will be defined depending on whether `status` says `BatchTryLater` or not. If it says `BatchTryLater`, then none of the other parameters will carry useful data. If it carries some other value, then
+* `resultJSON` will carry a JSON data structure which will be unmarshalled by the caller to extract the result of the processing. It's possible that some of the fields in `resultJSON` may be object IDs in the object store, in case the processing function generated large data objects like reports as output. This parameter will be empty if `messages` carries processing errors.
 * `messages` will be an array of error messages in the format supported by Alya. This array will be empty if there is no error.
-* `err` will carry an error status as per Go convention. If the `status` field of the `batches` record has `success`, then this parameter will indicate the error-free status. Otherwise, it will indicate the failure status.
+* `err` will carry an error status as per Go convention. There is no correlation between the `status` field of the `batches` record having the value `success` and the value of this parameter. This parameter will indicate an error only in case of some sort of critical system error (*e.g.* database access error). If the error is at the level of business logic, then those errors will be reported in `messages`, not in `err`.
 
 ## `Alya.SlowQuery.Abort()`
 
@@ -193,7 +193,7 @@ type BatchOutput_t struct {
     messages string
 }
 func B Batch Done(batchID string)
-            (status BatchStatus_t, batchOutput []BatchOutput_t, outputfiles map[string]string, err error)
+            (status BatchStatus_t, batchOutput []BatchOutput_t, outputFiles map[string]string, err error)
 ```
 **Request**
 
@@ -220,6 +220,13 @@ where the substring after `BATCHSTATUS` is the batch ID. If the key is present, 
 NOTE: if `batches.status` is `success`, `failed` or `aborted` and no REDIS record was found for this batch, then the new REDIS record inserted will have an expiry time 100x of the number of seconds specified in the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`.
 
 **Response**
+
+The return parameters are
+* `status` which will carry one of the values of `BatchStatus_t`.
+* If `status` carries the value `BatchFailed` or `BatchSuccess`, then
+  * `batchOutput` will carry useful data, one entry per record of the batch
+  * `outputFiles` will specify a set of zero or more blobs
+* `err` will indicate the presence of any critical system error which prevented the function call from completing cleanly, or basic input error like invalid batch ID.
 
 ## `Alya.Batch.Abort()`
 
