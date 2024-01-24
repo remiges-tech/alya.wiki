@@ -26,7 +26,7 @@ This table will contain
 * `op`: mandatory, string, which names one of the different processing functions which are registered with this framework. (A processing function may be registered with the framework by a call to `Alya.SlowQ.RegisterProcessor()` by the application code.) If the application has three types of slow queries, then this field will have one of their three names. `op` means `operation`, and identifies which operation this request is asking to be performed. These operation names will be single-word, all-lower-case, corresponding to the syntax rules of identifiers in modern PL.
 * `context`: mandatory, a JSON block containing the user identity information and other context information if any. May be empty block.
 * `batchfile`: optional, string. May be any string, Alya does not process this data. It is useful to store the name of a physical file or any other string to identify a physical file, email, or data block submitted to the application from some external source to trigger this batch.
-* `status`: mandatory, enum, may have one of the values `queued`, `inprog`, `success`, or `failed`. Initially, a new record will have the value `queued`. When a processing function picks up one of the rows in `batchrows` corresponding to this batch, the status will change to `inprog`. The value will be changed to `success` after all the rows have been completed and there are zero errors, and will be set to `failed` after all the rows have been completed and even one row has `status == failed`.
+* `status`: mandatory, enum, may have one of the values `queued`, `inprog`, `success`, `failed` or `aborted`. Initially, a new record will have the value `queued`. When a processing function picks up one of the rows in `batchrows` corresponding to this batch, the status will change to `inprog`. The value will be changed to `success` after all the rows have been completed and there are zero errors, and will be set to `failed` after all the rows have been completed and even one row has `status == failed`.
 * `reqat`: mandatory, timestamp specifying the time at which the WSC enqueues this request and inserts this record in this table
 * `doneat`: initially `NULL`, contains the timestamp at which all rows of this operation are completed by the asynchronous processing function
 
@@ -77,8 +77,10 @@ This API defines the functions exported by the Go library which will be used by 
 
 ## `Alya.SlowQuery.Submit()`
 
+This function used by the application code to submit a slow query to the batch processing framework.
+
 ``` golang
-func S SlowQuery Submit(app string, op string, inputJSON string, inputraw any, contextJSON string, contextraw any)
+func S SlowQuery Submit(app string, op string, contextJSON string, contextraw any, inputJSON string, inputraw any)
         (reqID string, err error)
 ```
 
@@ -87,9 +89,9 @@ func S SlowQuery Submit(app string, op string, inputJSON string, inputraw any, c
 All the parameters are mandatory.
 * `app`: gives the one-word name of the application whose processing function is to be invoked
 * `op`: gives the name or label of the operation. Alya will invoke the processing function associated with this name or label.
-* `inputJSON`: gives the JSON version of the data to be sent to the processing function. This JSON block will be stored in the `batchrows` table, and will never reach the processing function.
-* `inputraw`: gives the raw Go `struct` to be sent to the processing function. This raw data will not be used by `SlowQuery.Submit()` -- it will be passed untouched *via* the message bus to the processing function as its input.
-* `contextJSON`, `contextraw`: used in ways analogous to `inputJSON` and `inputraw`.
+* `contextJSON`: gives the JSON version of the context data to be used for processing the query. This JSON block will be stored in the `batchrows` table, and will never reach the processing function.
+* `contextraw`: gives the raw Go `struct` to be sent to the processing function. This raw data will not be used by `SlowQuery.Submit()` -- it will be passed untouched *via* the message bus to the processing function to give context information, *e.g.* the calling user, her authorisation credentials, the IP address she's invoking this WSC from, and any other information needed.
+* `inputJSON`, `inputraw`: used in ways analogous to `contextJSON` and `contextraw`. This is the set of fields received by the WSC in its request, which will directly be useful for processing the request.
 * return value `reqID`: if all goes well, the function will return a unique string ID of the queued request
 * return value `err`: error if any, as per the Go convention
 
@@ -99,13 +101,15 @@ This function will generate a unique batch ID, write a record in `batches`, a re
 
 **Response**
 
-It will respond with the batch ID or request ID.
+It will respond with the request ID (which in this case is what we store in `batches` and `batchrows` as batch ID).
 
 ## `Alya.SlowQuery.Done()`
 
+This function is used by the application code to check if a slow query is complete or not. This is a polling request, and ideally must be called only at intervals of several seconds.
+
 ``` golang
 func S SlowQuery Done(reqID string)
-            (trylater bool, resultJSON string, blobs map[string]string, messages []AlyaMessage_t, err error)
+            (trylater bool, resultJSON string, messages []AlyaMessage_t, err error)
 ```
 
 **Request**
@@ -114,13 +118,18 @@ The input parameter is self-evident
 
 **Processing**
 
-The function will check the record in `batches` to see if `status` is `success` or `failed`. If it is one of the two, it will return the data from the corresponding `batchrows` table in the format specified and set `trylater` to `false`. Else, it will return `trylater` as `true`.
+The function will check REDIS to see if there is any entry with the key 
+```
+ALYA_BATCHSTATUS_e7a6f2b0-ba91-11ee-a1e9-1ff5fe17fe87
+```
+If such a key exists, then the value will be any of the five values used in the `status` column of `batches`. If such a key exists, the code will decide its action based on this value. Else it will look up the record in `batches` to see if `status` is `success`, `failed` or `aborted`. If it is `success` or `failure`, it will return the data from the corresponding `batchrows` table in the format specified and set `trylater` to `false`. In the case of an aborted batch, there will be no record in `batchrows`, therefore no data will be retrieved from that table and returned. Else if the value is not any of these three, the function will return `trylater` as `true`, and will insert a record into REDIS with the key in the format given, the value as the status as extracted from the database, and an expiry time of duration configurable *via* the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`. This figure will be an integer number of seconds, typically of the order of 15-60.
+
+In the key format given above, the substring after `BATCHSTATUS` is the request ID of the slow query.
 
 **Response**
 
-The output parameters will be defined depending on whether `trylater` is `true` or `false`. If it is `true, then none of the other parameters will carry useful data. If it is `false`, then
-* `resultJSON` will carry a JSON data structure which will be unmarshalled by the caller to extract the result of the processing
-* `blobs` will be a hashmap where keys and values will both be strings. Each key will specify the logical name of one blob, typically a text file. The value will specify the object ID of the blob in the object store.
+The output parameters will be defined depending on whether `trylater` is `true` or `false`. If it is `true`, then none of the other parameters will carry useful data. If it is `false`, then
+* `resultJSON` will carry a JSON data structure which will be unmarshalled by the caller to extract the result of the processing. It's possible that some of the fields in `resultJSON` may be object IDs in the object store, in case the processing function generated big data objects like reports as output.
 * `messages` will be an array of error messages in the format supported by Alya. This array will be empty if there is no error.
 * `err` will carry an error status as per Go convention. If the `status` field of the `batches` record has `success`, then this parameter will indicate the error-free status. Otherwise, it will indicate the failure status.
 
@@ -129,6 +138,8 @@ The output parameters will be defined depending on whether `trylater` is `true` 
 
 ## `Alya.Batch.Submit()`
 
+This function is used by the application code to submit a batch to the batch processing framework.
+
 ``` golang
 type BatchInput_t struct {
     lineno int
@@ -136,11 +147,11 @@ type BatchInput_t struct {
     inputraw any
 }
 func B Batch Submit(app string, op string, contextJSON string, contextraw any, batchinput []BatchInput_t)
-        (reqID string, err error)
+        (batchID string, err error)
 ```
 where
 * `app`, `op`, `contextJSON` and `contextraw` are the same as for `SlowQuery.Submit()`
-* `batchinput` contains all the data for all the rows of the batch
+* `batchinput` contains all the data for all the rows of the batch. This array must have at least one entry, and at most the number specified in the global config `ALYA_BATCHROWMAX`. (Typically, this value will exceed 100,000.)
 
 **Processing**
 
@@ -150,11 +161,23 @@ The number of messages generated from one batch depends on the size of data in e
 
 ## `Alya.Batch.Done()`
 
+This function will be used by the application code to poll the batch processing framework and check if a specific batch is complete or not.
+
 ``` golang
 func B Batch Done(reqID string)
             (trylater bool, resultJSON string, blobs []string, messages []AlyaMessage_t, err error)
 ```
+**Request**
 
+The input parameter is self evident.
+
+**Processing**
+
+The function will first check REDIS for an entry with the key
+```
+ALYA_BATCHSTATUS_e7a6f2b0-ba91-11ee-a1e9-1ff5fe17fe87
+```
+where the substring after `BATCHSTATUS` is the batch ID. If the key returns 
 
 ## `Alya.Batch.Abort()`
 
