@@ -2,7 +2,7 @@ Slow queries must be processed asynchronously.
 
 These things may not even be queries -- they may be updates, but may take a lot of time (in excess of 10 seconds). Such operations too will be processed through a slow query framework, which is a part of Alya.
 
-# The basic apparatus
+# Architecture for slow queries
 
 The basic apparatus in Alya for supporting slow queries will be a set of asynchronous threads in each Alya instance, which will listen on a work queue, receive jobs in the form of messages, and will execute them. Therefore, a cluster of containers running Alya will have a shared message bus to link them.
 
@@ -15,6 +15,20 @@ The steps will be as follows:
 1.  In the meanwhile the message in the work queue is picked up by one of the asynchronous processing threads in one of the Alya instances in the cluster, and this thread then looks at the message "type" and calls the handler function for that "type" of jobs.
 1.  The asynchronous thread at some point finishes processing the request, and the handler function updates the record in the `batches` table with the appropriate results. Optionally, it also creates a blob, stores it in the object store, and notes the ID of this blob in the `batches` record
 1.  The next time the client calls the WSC with this request ID, the WSC looks up the record in `batches`, finds that the task is complete, and pulls out the results and sends them to the client.
+
+# Architecture for batch processing
+
+Batches are a set of processing operations where one algorithm is applied to process each instance of a large set of input data blocks. This is conceptually identical to calling one function over and over with various sets of input parameters. Batch processing is a requirement of most large business applications, and it is important to
+* distribute the processing operations across many servers if a cluster of servers is available, to complete a large batch in less time
+* track the progress of each unit such that if some of the unit operations are interrupted due to a partial system failure, the batch may be resumed or its unit operations re-distributed to healthy nodes
+
+A slow query, as defined by Alya, is a single operation which may take too long to be executed synchronously in one WSC. (Typical WSC response time expectations are at sub-second levels in most systems in the 21st century.) A batch is a (large) collection of operations, each of which may be fast enough to be executed synchronously in a WSC, but as a whole is always too time-taking to be done synchronously. Therefore, Alya provides a batch processing framework which incidentally is also used for slow queries.
+
+In the Alya batch processing framework, a WSC (or other component of the application, *e.g.* a CLI program) submits an entire batch to Alya. After this, it polls Alya every several seconds to check if the batch is complete.
+
+For batch processing, the business application makes one phone call and submits an entire batch of jobs to Alya. Alya then breaks up the array of jobs into blocks and pushes them out over a work queue to all the servers in the cluster, distributing the workload. All the asynchronous processing threads in the cluster pick up these messages as soon as they have some free resources. Each message contains one block, which is typically 10-100 jobs. Each processing thread completes its jobs and updates the results in a database table managed and maintained by Alya. Finally, when the entire batch is complete, Alya consolidates the results and gets ready to hand the full batch results back to the application code whenever it is asked.
+
+A slow query fits into this batch processing framework easily. It becomes a batch with one job. Everything else remains exactly the same as for a large batch.
 
 # Database tables
 
