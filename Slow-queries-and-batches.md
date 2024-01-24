@@ -245,5 +245,6 @@ The return parameters are
 ## `Alya.Batch.Abort()`
 
 
+## `Alya.SlowQuery.RegisterProcessor()`
 
-## `Alya.Batch.Processor()`
+## `Alya.SlowQuery.Processor()`
