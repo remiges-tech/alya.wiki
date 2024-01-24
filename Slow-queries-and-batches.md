@@ -39,7 +39,7 @@ This table will contain
 * `app`: mandatory, enum, identifying the application which this request belongs to
 * `op`: mandatory, string, which names one of the different processing functions which are registered with this framework. (A processing function may be registered with the framework by a call to `Alya.SlowQ.RegisterProcessor()` by the application code.) If the application has three types of slow queries, then this field will have one of their three names. `op` means `operation`, and identifies which operation this request is asking to be performed. These operation names will be single-word, all-lower-case, corresponding to the syntax rules of identifiers in modern PL.
 * `context`: mandatory, a JSON block containing the user identity information and other context information if any. May be empty block.
-* `batchfile`: optional, string, filename. May be any string, Alya does not process this data. It is useful to store the name of a physical file or any other string to identify a physical file, email, or data block submitted to the application from some external source to trigger this batch.
+* `inputfile`: optional, string, filename. May be any string, Alya does not process this data. It is useful to store the name of a physical file or any other string to identify a physical file, email, or data block submitted to the application from some external source to trigger this batch.
 * `status`: mandatory, enum, may have one of the values `queued`, `inprog`, `success`, `failed` or `aborted`. Initially, a new record will have the value `queued`. When a processing function picks up one of the rows in `batchrows` corresponding to this batch, the status will change to `inprog`. The value will be changed to `success` after all the rows have been completed and there are zero errors, and will be set to `failed` after all the rows have been completed and even one row has `status == failed`.
 * `reqat`: mandatory, timestamp specifying the time at which the WSC enqueues this request and inserts this record in this table
 * `doneat`: initially `NULL`, contains the timestamp at which all rows of this operation are completed by the asynchronous processing function
@@ -247,4 +247,13 @@ The return parameters are
 
 ## `Alya.SlowQuery.RegisterProcessor()`
 
-## `Alya.SlowQuery.Processor()`
+``` golang
+type BatchProcessor interface {
+    func DoBatchJob(contextRaw any, inputRaw any)
+            (status BatchStatus_t, resultJSON string, messages []AlyaMessage_t, err error)
+}
+func s SlowQuery RegisterProcessor(app string, op string, BatchProcessor)
+            (err error)
+
+```
+The application code will need to include an implementation of this `BatchProcessor` interface for every processing function it requires.
