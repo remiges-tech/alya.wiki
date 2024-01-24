@@ -58,6 +58,8 @@ Basically, it will an object with a collection of field names and values. All va
 ```
  to the blob or file referred to by the logical name `"outputfile"`, and an empty string to `"errfile"`. There is no specific limit to the number of logical blobs to which lines may thus be appended. Each blob named in `blobrows`, *e.g.* `outputfile` and `errfile` here, will finally become a text file and will be stored in the object store as a blob. The value `3234` in the `outputfile` line appears because Alya will replace any occurrence of `%d` in the output with the line number as specified for the row in the `batchrows` record. There is no restriction to the text which may be included as the value of a member in `blobrows`, and therefore if a linefeed character is embedded in a string, then it will result in two lines being added to the blob finally. If the value is a zero-length string, then a blank line will be added for this row to the output blob. If a record intends to not add any line to a specific blob, the `blobrows` for that record must not contain any field for that blob. Therefore, it implies that not all `blobrows` for a given batch will contain the same set of members.
 
+The `line` column will have the value `0` and the `blobrows` column will be `NULL` for a slow query record. These columns only become useful for batches.
+
 # Message format for work queue
 
 The messages queued in the work queue will contain the following fields
