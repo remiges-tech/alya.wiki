@@ -106,7 +106,7 @@ This API defines the functions exported by the Go library which will be used by 
 This function used by the application code to submit a slow query to the batch processing framework.
 
 ``` golang
-func S SlowQuery Submit(app string, op string, contextJSON string, contextraw any, inputJSON string, inputraw any)
+func (S SlowQuery) Submit(app string, op string, contextJSON string, contextraw any, inputJSON string, inputraw any)
         (reqID string, err error)
 ```
 
@@ -142,7 +142,7 @@ const(
     BatchFailed
     BatchAborted
 )
-func S SlowQuery Done(reqID string)
+func (S SlowQuery) Done(reqID string)
             (status BatchStatus_t, resultJSON string, messages []AlyaMessage_t, err error)
 ```
 
@@ -182,7 +182,7 @@ type BatchInput_t struct {
     inputJSON string
     inputraw any
 }
-func B Batch Submit(app string, op string, contextJSON string, contextraw any, batchinput []BatchInput_t)
+func (B Batch) Submit(app string, op string, contextJSON string, contextraw any, batchinput []BatchInput_t)
         (batchID string, err error)
 ```
 where
@@ -206,7 +206,7 @@ type BatchOutput_t struct {
     res      string
     messages string
 }
-func B Batch Done(batchID string)
+func (B Batch) Done(batchID string)
             (status BatchStatus_t, batchOutput []BatchOutput_t, outputFiles map[string]string, err error)
 ```
 **Request**
@@ -252,8 +252,9 @@ type BatchProcessor interface {
     func DoBatchJob(contextRaw any, inputRaw any)
             (status BatchStatus_t, resultJSON string, messages []AlyaMessage_t, err error)
 }
-func s SlowQuery RegisterProcessor(app string, op string, p BatchProcessor)
+func (s SlowQuery) RegisterProcessor(app string, op string, p BatchProcessor)
             (err error)
-
+func (b Batch)     RegisterProcessor(app string, op string, p BatchProcessor)
+            (err error)
 ```
-The application code will need to include an implementation of this `BatchProcessor` interface for every processing function it requires.
+The application code will need to include an implementation of the `BatchProcessor` interface for every processing function it requires.
