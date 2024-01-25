@@ -98,7 +98,7 @@ The messages queued in the work queue will contain the following fields
   * `line`: a line number, an integer
   * `input`: a binary block of data carrying information which only makes sense to the processing function
 
-The message format is exactly the same for batch chunks and single slow queries. In the case of slow queries, there is only one element in the array of the message, and the `line` field of that element is `0`.
+The message format is exactly the same for batch chunks and single slow queries. In the case of slow queries, there is only one element in the array of the message, and the `line` field of that element has the value `0`.
 
 # Client API
 
@@ -181,6 +181,23 @@ The output parameters will be defined depending on whether `status` says `BatchT
 
 ## `Alya.SlowQuery.Abort()`
 
+This function is useful when an application has fired a slow query and realises that there is no need for the query to be processed.
+
+``` golang
+func (S SlowQuery) Abort(reqID string) (err error)
+```
+**Request**
+
+The input parameter is self evident.
+
+**Processing**
+
+The function will update the record for this slow query in `batches` and `batchrows` and set the `status` to `aborted`.
+
+**Response**
+
+If there was any systems failure or if the request ID was invalid, then `err` will have a non-`nil` value. Else all will be well.
+
 
 ## `Alya.Batch.Submit()`
 
@@ -254,6 +271,33 @@ The return parameters are
 
 ## `Alya.Batch.Abort()`
 
+This function is useful if a batch needs to be aborted after it has been submitted.
+
+``` golang
+func (B Batch) Abort(batchID string) (err error)
+```
+**Request**
+
+The input parameter is self-evident.
+
+**Processing**
+
+```
+begin transaction
+SELECT FOR UPDATE the batches record for this batch, fetch the status field
+SELECT FOR UPDATE all records in batchrows for this batch
+if the batch status is either "success" or "failed", then
+    log with INFO priority that the abort failed
+    rollback transaction
+    return with "err" set to some suitable error to indicate this
+endif
+UPDATE the batches record, set status == "aborted"
+UPDATE the batchrows records, set status == "aborted"
+commit
+```
+**Response**
+
+The response will have `err` set to `nil` if all goes well, else will have some non-`nil` value otherwise.
 
 ## `Alya.SlowQuery.RegisterProcessor()`
 
