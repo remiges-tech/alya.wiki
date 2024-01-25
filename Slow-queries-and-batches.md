@@ -98,6 +98,8 @@ The messages queued in the work queue will contain the following fields
   * `line`: a line number, an integer
   * `input`: a binary block of data carrying information which only makes sense to the processing function
 
+The message format is exactly the same for batch chunks and single slow queries. In the case of slow queries, there is only one element in the array of the message, and the `line` field of that element is `0`.
+
 # Client API
 
 This API defines the functions exported by the Go library which will be used by the WSC to
