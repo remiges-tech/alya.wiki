@@ -378,7 +378,7 @@ func BatchManager(M work_queue_message_t)
             // some other thread is summarising or has summarised this
             // batch, I'll quietly exit
             //
-            end transaction
+            rollback transaction
             log details at INFO level
             return
         else
@@ -390,7 +390,7 @@ func BatchManager(M work_queue_message_t)
                 //
                 // the batch is not yet complete, some rows are pending, so I'll quietly unlock the locks and exit
                 //
-                end transaction
+                rollback transaction
                 log details at INFO level
                 return
             endif
@@ -398,10 +398,6 @@ func BatchManager(M work_queue_message_t)
             // the batch is complete, my chunk was the last one, and the batch has not been summarised,
             // so I will have to do it, else no one else will
             //
-            UPDATE the record in batches set doneat to the current timestamp
-            end transaction    // release locks on the rows at this point
-            begin transaction
-            SELECT FOR UPDATE the batches record for this batch, ignore results
             for each thisrow in (SELECT FOR UPDATE blobrows from all the batchrows records for this batch, sorted by "line") do
                 if the thisrow.blobrows names a new logical file which has not been created then
                     create that file in tmp storage
@@ -412,8 +408,8 @@ func BatchManager(M work_queue_message_t)
                 move the tmp file to an object in the object store
             endfor
             update the "outputfiles" field in the batches record with the list of object IDs
-            update "status" and "doneat" for the batches record
-            end transaction
+            update "status" and "doneat" for the batches record, set "doneat" to the current timestamp
+            commit transaction
             update the status in the REDIS record for this batch
         endif
     endif
