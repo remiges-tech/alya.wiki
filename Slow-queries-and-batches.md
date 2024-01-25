@@ -222,7 +222,7 @@ The input parameter is self evident.
 
 **Processing**
 
-The function will first check REDIS for an entry with the key
+The function will first check REDIS for an entry with a key which looks like this:
 ```
 ALYA_BATCHSTATUS_e7a6f2b0-ba91-11ee-a1e9-1ff5fe17fe87
 ```
@@ -257,7 +257,7 @@ The return parameters are
 ``` golang
 type BatchProcessor interface {
     func DoBatchJob(contextRaw any, inputRaw any)
-            (status BatchStatus_t, resultJSON string, messages []AlyaMessage_t, err error)
+            (status BatchStatus_t, resultJSON string, messages []ErrorMessage, err error)
 }
 func (s SlowQuery) RegisterProcessor(app string, op string, p BatchProcessor)
             (err error)
@@ -265,3 +265,96 @@ func (b Batch)     RegisterProcessor(app string, op string, p BatchProcessor)
             (err error)
 ```
 The application code will need to include an implementation of the `BatchProcessor` interface for every processing function it requires.
+
+This processing function will get
+* `contextRaw` as a Go data structure whose type definition only the application code knows. (Therefore the WSC which called `Batch.Submit()` or `SlowQuery.Submit()` and this processing function need to use the same `struct` for this.) This data structure must not have any pointers to any other data structures in the WSC code's memory, because there is typically going to be no shared address space between the caller of the `SlowQuery.Submit()` and the Go process where this processing function runs.
+* `inputRaw` as another Go data structure, whose features and constraints are the same as for `contextRaw`.
+
+This information will pertain to what we call "one row" or "one record of a batch". The processing function must open database connections to the application databases as needed and process this data, update business data records, *etc* as if it is a standalone CLI program. It will not get access to any Alya databases, therefore will not access `batches` or `batchrows`.
+
+The function will return
+* `status`: which will have the value either `BatchStatusSuccess` or `BatchStatusFailed`, nothing else
+* `resultJSON`: a string holding a JSON block in a structure which makes sense to the business application code. Alya will store this block in `batchrows` but will not inspect or process it. May be `nil` if the operation failed and no results are to be returned.
+* `messages`: an array of [`ErrorMessage` objects ](https://github.com/remiges-tech/alya/blob/a27d7e210496da22ef824dd9062b0e4a664d05ac/wscutils/wscutils.go#L43). May be `nil` if there are no errors and everything was a grand success.
+* `err`: will be `nil` in typical cases when there were no system errors, and will carry an error if the call could not complete correctly. NOTE that the errors reported by this parameter are not at all related to the errors reported by `messages`. If `err` is not `nil`, it must be assumed that `resultJSON` and `messages` both may be half-complete, or undefined, or useless. They must not be processed at all.
+
+The `SlowQuery.RegisterProcessor()` and `Batch.RegisterProcessor()` functions allow the business application to register their processor functions at startup time. If there are five kinds of batches and three kinds of slow queries in a business application, then five calls will be made to `Batch.RegisterProcessor()` and three to `SlowQuery.Processor()` at startup, in each program running these asynchronous threads. This means that there must be eight different `types` defined in the code which implement the `BatchProcessor` interface.
+
+# The job manager function
+
+When batch chunks or slow queries come through the message bus to the Alya instances, there will be one function which will be called by the message bus consumer code, to handle the message. This function will inturn call the appropriate `DoBatchJob()` function, process its output, update `batches` and `batchjobs`, *etc*. We refer to this function as the job manager.
+
+This function will operate the following way:
+```
+type work_queue_message_t struct {
+   app      string
+   op       string
+   batch    string 
+   context  structure
+   rows     array of
+        line   integer
+        input  structure
+}
+func BatchManager(M work_queue_message_t)
+    if count(M.rows == 1) and (M.rows[0].line == 0) then
+        //
+        // we are processing a slow query here, not a batch chunk
+        //
+        processorfunc = pull out from the slowquery set by matching "app" and "op"
+        if the records for this job do not exist in batches and batchrows then
+            log the event with CRITICAL priority; return
+        endif
+        if batches.status or batchrows.status != "queued" then
+            log the event with CRITICAL priority; return
+        endif
+        set batches.status and batchrows.status to "inprog"
+        status, resultJSON, messages, err = processorfunc(M.context, M.rows[0].input)
+        if err != nil then
+            log the event with CRITICAL priority; return
+        else if ((status != success) and (status != failed)) then
+            log the event with CRITICAL priority; return
+        else
+            update the row in batches and in batchrows with result data
+            log the row with INFO priority including app, op, reqID
+        endif
+    else
+        //
+        // we are processing a chunk of a batch here
+        //
+        processorfunc = pull out from the batch set by matching "app" and "op"
+        if the record for this job does not exist in batches, then
+            log the event with CRITICAL priority; return
+        endif
+        if the record for this job in batches has status "success" or "failed" or "aborted" then
+            log the event with CRITICAL priority; return
+        endif
+        if the record for this job in batches has the status "queued" then
+            set the status to "inprog"
+        endif
+        //
+        // process the rows of the chunk
+        //
+        for each thisrow in M.rows do
+            check in batchrows for a record matching this batch ID and line number
+            if the record for this job do not exist in batchrows then
+                log the event with CRITICAL priority
+                return
+            endif
+            if batchrows.status != "queued" then
+                log the event with CRITICAL priority; return
+            endif
+            set batchrows.status to "inprog"
+            status, resultJSON, messages, err = processorfunc(M.context, thisrow.input)
+            if err != nil then
+                log the event with CRITICAL priority; return
+            else if ((status != success) and (status != failed)) then
+                log the event with CRITICAL priority; return
+            else
+                update the record in batchrows with result data
+                log the row with INFO priority including app, op, reqID
+            endif
+        endfor
+    endif
+    call processorfunc with parameters from
+end func
+```
