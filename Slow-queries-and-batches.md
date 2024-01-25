@@ -99,7 +99,12 @@ The messages queued in the work queue will contain the following fields
 
 # Client API
 
-This API defines the functions exported by the Go library which will be used by the WSC to submit a slow query to Alya, query Alya about the status of a request, submit a batch (lots of rows), query Alya about the status of the batch. It also contains the signature of the processing function which Alya will call *via* its asynchronous processing threads to actually get the processing done.
+This API defines the functions exported by the Go library which will be used by the WSC to
+* submit a slow query to Alya,
+* query Alya about the status of a request,
+* submit a batch (lots of rows),
+* query Alya about the status of the batch, and
+* submit a processing function which Alya's asynchronous threads will call if a job of that matching type is submitted
 
 ## `Alya.SlowQuery.Submit()`
 
@@ -115,13 +120,15 @@ func (S SlowQuery) Submit(app string, op string, contextJSON string, contextraw 
 All the parameters are mandatory.
 * `app`: gives the one-word name of the application whose processing function is to be invoked
 * `op`: gives the name or label of the operation. Alya will invoke the processing function associated with this name or label.
-* `contextJSON`: gives the JSON version of the context data to be used for processing the query. This JSON block will be stored in the `batchrows` table, and will never reach the processing function.
-* `contextraw`: gives the raw Go `struct` to be sent to the processing function. This raw data will not be used by `SlowQuery.Submit()` -- it will be passed untouched *via* the message bus to the processing function to give context information, *e.g.* the calling user, her authorisation credentials, the IP address she's invoking this WSC from, and any other information needed.
+* `contextJSON`: gives the JSON version of the context data to be used for processing the query. This JSON block will be stored in the `batches` table, and will never reach the processing function.
+* `contextraw`: gives the raw Go `struct` to be sent to the processing function. This raw data will not be processed by `SlowQuery.Submit()` -- it will be passed untouched *via* the message bus to the processing function to give context information, *e.g.* the calling user, her authorisation credentials, the IP address she's invoking this WSC from, and any other information the business application thinks is useful.
 * `inputJSON`, `inputraw`: used in ways analogous to `contextJSON` and `contextraw`. This is the set of fields received by the WSC in its request, which will directly be useful for processing the request.
 
 **Processing**
 
-This function will generate a unique batch ID, write a record in `batches`, a record in `batchrows`, and queue a message in the message bus work queue. This message will carry `app`, `op`, the batch ID and `contextraw`, and one element in its data array with `line` set to `0`, `inputraw` from the input parameters.
+This function will generate a unique request ID, write a record in `batches`, a record in `batchrows`, and queue a message in the message bus work queue. This message will carry `app`, `op`, the request ID and `contextraw`, and one element in its data array with
+* `line` set to `0`,
+* `inputraw` from the input parameters
 
 **Response**
 
@@ -152,7 +159,7 @@ The input parameter is self-evident
 
 **Processing**
 
-The function will check REDIS to see if there is any entry with the key 
+The function will check REDIS to see if there is any entry with a key which looks like this:
 ```
 ALYA_BATCHSTATUS_e7a6f2b0-ba91-11ee-a1e9-1ff5fe17fe87
 ```
@@ -166,7 +173,7 @@ NOTE: if `batches.status` is `success`, `failed` or `aborted` and no REDIS recor
 
 The output parameters will be defined depending on whether `status` says `BatchTryLater` or not. If it says `BatchTryLater`, then none of the other parameters will carry useful data. If it carries some other value, then
 * `resultJSON` will carry a JSON data structure which will be unmarshalled by the caller to extract the result of the processing. It's possible that some of the fields in `resultJSON` may be object IDs in the object store, in case the processing function generated large data objects like reports as output. This parameter will be empty if `messages` carries processing errors.
-* `messages` will be an array of error messages in the format supported by Alya. This array will be empty if there is no error.
+* `messages` will be an array of error messages in the `ErrorMessage` format supported by Alya (see [this file in the source](https://github.com/remiges-tech/alya/blob/a27d7e210496da22ef824dd9062b0e4a664d05ac/wscutils/wscutils.go#L43) for full details). This array will be empty if there is no error.
 * `err` will carry an error status as per Go convention. There is no correlation between the `status` field of the `batches` record having the value `success` and the value of this parameter. This parameter will indicate an error only in case of some sort of critical system error (*e.g.* database access error). If the error is at the level of business logic, then those errors will be reported in `messages`, not in `err`.
 
 ## `Alya.SlowQuery.Abort()`
