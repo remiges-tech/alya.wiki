@@ -371,6 +371,7 @@ func BatchManager(M work_queue_message_t)
         //
         // we have finished the chunk of the block at this point. We now check to see if this chunk
         // was the last of the batch
+        //
         begin transaction
         SELECT FOR UPDATE the record for this batch in batches, fetch the "doneat" field
         if doneat is not NULL then
