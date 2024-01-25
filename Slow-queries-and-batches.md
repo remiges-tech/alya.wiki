@@ -192,12 +192,11 @@ The input parameter is self evident.
 
 **Processing**
 
-The function will update the record for this slow query in `batches` and `batchrows` and set the `status` to `aborted`.
+The function will update the record for this slow query in `batches` and `batchrows` and set the `status` to `aborted`, provided that the status of the job in `batches` is not `success` or `failed`.
 
 **Response**
 
 If there was any systems failure or if the request ID was invalid, then `err` will have a non-`nil` value. Else all will be well.
-
 
 ## `Alya.Batch.Submit()`
 
@@ -286,7 +285,7 @@ The input parameter is self-evident.
 begin transaction
 SELECT FOR UPDATE the batches record for this batch, fetch the status field
 SELECT FOR UPDATE all records in batchrows for this batch
-if the batch status is either "success" or "failed", then
+if batches.status is either "success" or "failed", then
     log with INFO priority that the abort failed
     rollback transaction
     return with "err" set to some suitable error to indicate this
@@ -297,7 +296,7 @@ commit
 ```
 **Response**
 
-The response will have `err` set to `nil` if all goes well, else will have some non-`nil` value otherwise.
+The response will have `err` set to `nil` if all goes well, else will have some non-`nil` value otherwise. One cannot abort a completed batch.
 
 ## `Alya.SlowQuery.RegisterProcessor()`
 
