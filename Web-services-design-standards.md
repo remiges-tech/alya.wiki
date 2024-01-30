@@ -45,12 +45,12 @@ For errors, the JSON structure to be returned must be language independent, so t
     "status": "error",
     "data": {},
     "messages": [{
-        "errid": 235,
+        "msgcode": 235,
         "errcode": "toobig",
         "field": "maxdelay",
         "vals": [ "7", "3" ]
     }, {
-        "errid": 45,
+        "msgcode": 45,
         "errcode": "missing",
         "field": "fullname"
     }]
@@ -62,7 +62,7 @@ The `data` block is an object, not an array. And the `messages` array is always 
 
 In the `messages` array, the two mandatory fields are:
 * `errcode`: a one-word value, giving the error code for the error. The list of error codes the system can send back is listed in the error dictionary. This code is useful for the client code programmer or front-end programmer -- she can see from the value of `errcode` what was the nature of the error, and take action. For instance, some types of error codes indicate internal system errors or statuses, like `auth` or `trylater`, whereas a lot of other error codes indicate errors in user-submitted data. The front-end code can distinguish these errors into these categories and act accordingly.
-* `errid`: an integer, giving the index for the error message in human readable form. This index, combined with the language code the client software will apply based on the language being used in the front-end, will be used to pull out a message template string from a message dictionary. If, for instance, six languages are being supported by the front-end, then there will be six versions of errid `235` in the six languages.
+* `msgcode`: an integer, giving the index for the error message in human readable form. This index, combined with the language code the client software will apply based on the language being used in the front-end, will be used to pull out a message template string from a message dictionary. If, for instance, six languages are being supported by the front-end, then there will be six versions of `msgcode` `235` in the six languages.
 
 The other two fields in each `messages` element are optional.
 * `field`: gives a field name, indicating a field in the request which triggered the error. If the error is not field-specific, then this attribute will be omitted.
@@ -71,13 +71,13 @@ The other two fields in each `messages` element are optional.
 And example of an error message object:
 ``` json
     {
-        "errid": 235,
+        "msgcode": 235,
         "errcode": "toobig",
         "field": "maxdelay",
         "vals": [ "7", "3" ]
     }
 ```
-This may be an error to indicate that a value of `7` was supplied in the field `maxdelay` in the request, where the max value permitted for this attribute is `3`. The error code is `toobig`, which tells the programmer that the general nature of the error is that some attribute in the request had a value which was too big for the server to accept. If you look up `errid` 235 for English, you may find that it will be the string
+This may be an error to indicate that a value of `7` was supplied in the field `maxdelay` in the request, where the max value permitted for this attribute is `3`. The error code is `toobig`, which tells the programmer that the general nature of the error is that some attribute in the request had a value which was too big for the server to accept. If you look up `msgcode` 235 for English, you may find that it will be the string
 ```
 "@<field>@ has the value @<val_0>@, exceeds maximum value @<val_1>@"
 ```
@@ -102,12 +102,12 @@ A second example:
 
 ``` json
     {
-        "errid": 45,
+        "msgcode": 45,
         "errcode": "missing",
         "field": "fullname"
     }
 ```
-This may be an error to indicate that a mandatory attribute was missing in the request. The error code says `missing`, which clearly tells the client code software that the nature of the error is a missing mandatory field. The `errid` is 45, which will point to a string in the text dictionary. And the `field` field gives the name of the attribute which should have been present. The message string 45 may be
+This may be an error to indicate that a mandatory attribute was missing in the request. The error code says `missing`, which clearly tells the client code software that the nature of the error is a missing mandatory field. The `msgcode` is 45, which will point to a string in the text dictionary. And the `field` field gives the name of the attribute which should have been present. The message string 45 may be
 ```
 Mandatory field @<field>@ missing
 ```
