@@ -11,8 +11,8 @@ The steps will be as follows:
     1.  Insert a new record in the `batches` table with a unique ID called a "request ID", and insert a new record in the `batchrows` table.
     1.  Respond to the caller with a response which includes the request ID, and asks the caller to "try later".
 1.  The client application then keeps polling the WSC every several seconds, supplying the request ID instead of the original parameters
-1.  In the meanwhile the record in `batchrows` is picked up by one of the asynchronous processing threads in one of the Alya instances in the cluster, and this thread then looks at the message "type" and calls the handler function for that "type" of jobs. The asynchronous threads run a top level function referred to below as a batch manager, and this then calls type-specific handler functions. These handler functions are registered with Alya using `RegisterProcessor()` calls.
-1.  The asynchronous thread at some point finishes processing the request, and the handler function returns to the batch manager, which updates the record in the `batches` and `batchrows` tables with the appropriate results. Optionally, it also creates blobs, stores them in the object store, and notes their IDs in the `batches` record.
+1.  In the meanwhile the record in `batchrows` is picked up by one of the asynchronous processing threads in one of the Alya instances in the cluster, and this thread then looks at the message "type" and calls the handler function for that "type" of jobs. The asynchronous threads run a top level function referred to below as a job manager, and this then calls type-specific handler functions. These handler functions are registered with Alya using `RegisterProcessor()` calls.
+1.  The asynchronous thread at some point finishes processing the request, and the handler function returns to the job manager, which updates the record in the `batches` and `batchrows` tables with the appropriate results. Optionally, it also creates blobs, stores them in the object store, and notes their IDs in the `batches` record.
 1.  The next time the client calls the WSC with this request ID, the WSC looks up the record in `batches`, finds that the task is complete, and pulls out the results and sends them to the client.
 
 # Architecture for batch processing
@@ -169,11 +169,11 @@ The output parameters will be defined depending on whether `status` says `BatchT
 The calling function must process the response in the following sequence:
 ```
 if err != nil then
-    log CRITICAL errors
+    log CRITICAL error
     return
 endif
 if status == BatchTryLater or BatchAborted then
-    return the status
+    return status
 endif
 if status == BatchSuccess then
     unmarshall the "result" object and do your work
@@ -197,7 +197,9 @@ The input parameter is self evident.
 
 **Processing**
 
-The function will update the record for this slow query in `batches` and `batchrows` and set the `status` to `aborted`, provided that the status of the job in `batches` is not `success` or `failed`.
+The function will update the record for this slow query in `batches` and `batchrows` and set the `status` to `aborted`, provided that the status of the job in `batches` is not `aborted`, `success` or `failed`. The function will start by doing a BEGIN TRANSACTION, then SELECT FOR UPDATE across both tables for all records which have the request ID. Then it will inspect the `status` and `doneat` fields of the records and update them if needed; the `status` will be set to `aborted` and `doneat` to current timestamp.
+
+Set the REDIS batch status record for this batch to `aborted` if the records in the database have been updated now. The REDIS record expiry time should be 100x of the number of seconds specified in the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`.
 
 **Response**
 
@@ -210,21 +212,22 @@ This function is used by the application code to submit a batch to the batch pro
 ``` golang
 type BatchInput_t struct {
     lineno int
-    inputJSON string
-    inputraw any
+    input JSONstr
 }
-func (B Batch) Submit(app string, op string, contextJSON string, contextraw any, batchinput []BatchInput_t)
+func (B Batch) Submit(app, op string, context JSONstr, batchinput []BatchInput_t)
         (batchID string, err error)
 ```
 where
-* `app`, `op`, `contextJSON` and `contextraw` are the same as for `SlowQuery.Submit()`
-* `batchinput` contains all the data for all the rows of the batch. This array must have at least one entry, and at most the number specified in the global config `ALYA_BATCHROWMAX`. (Typically, this value will exceed 100,000.)
+* `app`, `op`, and `context` are the same as for `SlowQuery.Submit()`
+* `batchinput` contains all the data for all the rows of the batch. This array must have at least one entry, and at most the number specified in the global config `ALYA_BATCHROWMAX`. (Typically, this value will exceed 100,000.) All the `lineno` values must be greater than `0`. It is acceptable if `batchinput` has only one element.
 
 **Processing**
 
-This function will generate a unique batch ID, write a record in `batches`, many records in `batchrows`, and queue one or more messages in the message bus work queue to cover all the elements of `batchinput`. The rows in `batchrows` will carry `line` and `inputJSON` from the corresponding elements of `batchinput`. The messages queued into the work queue will each carry `app`, `op`, the batch ID, `contextraw`, and (typically) many elements in their data arrays. Each element in the array of each message will have `line` and `inputraw` set to the values from the corresponding elements in the `batchinput` array.
+This function will generate a unique batch ID, write a record in `batches` and many records in `batchrows`. The rows in `batchrows` will carry `line` and `input` from the corresponding elements of `batchinput`.
 
-The number of messages generated from one batch depends on the size of data in each element of `batchinput` and various global configuration parameters. Each message is called a block or chunk. A batch, when submitted, gives rise to many chunks, and each chunk may be processed by a different processing function running in a different asynchronous thread on a different instance of Alya. Thus is the load distributed and thus is Alya able to deliver horizontal scalability.
+**Response**
+
+The response will include the batch ID if `err` is `nil`.
 
 ## `Alya.Batch.Done()`
 
@@ -233,12 +236,14 @@ This function will be used by the application code to poll the batch processing 
 ``` golang
 type BatchOutput_t struct {
     line     int
-    failed   bool
+    status   BatchStatus_t
     res      string
     messages string
 }
 func (B Batch) Done(batchID string)
-            (status BatchStatus_t, batchOutput []BatchOutput_t, outputFiles map[string]string, err error)
+            (status BatchStatus_t, batchOutput []BatchOutput_t, outputFiles map[string]string, 
+             nsuccess, nfailed, naborted int,
+             err error)
 ```
 **Request**
 
@@ -252,13 +257,11 @@ ALYA_BATCHSTATUS_e7a6f2b0-ba91-11ee-a1e9-1ff5fe17fe87
 ```
 where the substring after `BATCHSTATUS` is the batch ID. If the key is present, its value will be used for decision making, else the `batches` table will be queried for the given batch ID, `batches.status` will be extracted, and updated in REDIS with an expiry duration governed by the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`.
 
-* If `batches.status` is `success` or `failed`, then the `batchrows.line`, `batchrows.status`, `batchrows.res` and `batchrows.messages` will be extracted and constructed into a single array called `batchOutput` where each element is of type `BatchOutput_t`. Each element will contain the values of `line`, `res`, and `messages` from one record of `batchrows`. The `res` and `messages` members will be JSON blocks. The structure of each `res` block is application specific, but the structure of each `messages` object is as per the Alya standard for returning messages in WSC responses. Each `batchOutput.failed` field in the output will be set to `true` if the corresponding `batchrows.status` is `failed`, and will be set to `false` if `batchrows.status` is `success`.
+* If `batches.status` is `aborted`, `success` or `failed`, then the `batchrows.line`, `batchrows.status`, `batchrows.res` and `batchrows.messages` will be extracted and constructed into a single array called `batchOutput` where each element is of type `BatchOutput_t`. Each element in this array will contain the values of `status`, `line`, `res`, and `messages` from one record of `batchrows`. The `res` and `messages` members will be JSON blocks. The structure of each `res` block is application specific, but the structure of each `messages` object is as per the Alya standard for returning messages in WSC responses.
 
-    Therefore if the batch had 100,000 rows, then the `batchOutput` array will now have 100,000 elements. Some elements will have only `res` strings because their processing succeeded, and others will have only `messages` because their processing failed; none will have both. The overall batch status of `failed` means that one or more rows failed.
+    Therefore if the batch had 100,000 rows, then the `batchOutput` array will now have 100,000 elements. Some elements will have only `res` strings because their processing succeeded, and others will have only `messages` because their processing failed; none will have both. The overall batch status of `failed` means that one or more rows failed; an overall status of `aborted` means that some of the rows were aborted. If the overall status is `aborted`, then some rows may have `status` of `BatchAborted`, and in those cases, both `res` and `messages` will be `nil`, but `line` will have a meaningful value.
 
     The `outputFiles` parameter returned will be a straight lift from `batches.outputfiles`. It will be assumed that the application code will have access to the system object store and can extract the blobs from there using the object IDs.
-
-* If `batches.status` is `aborted`, then the function will not construct `batchOutput` and return `nil` there and `status` will return `BatchAborted`.
 
 * If `batches.status` is `queued` or `inprog` then `status` will return `BatchTryLater`.
 
@@ -268,9 +271,10 @@ NOTE: if `batches.status` is `success`, `failed` or `aborted` and no REDIS recor
 
 The return parameters are
 * `status` which will carry one of the values of `BatchStatus_t`.
-* If `status` carries the value `BatchFailed` or `BatchSuccess`, then
+* If `status` carries the value `BatchAborted`, `BatchFailed` or `BatchSuccess`, then
   * `batchOutput` will carry useful data, one entry per record of the batch
   * `outputFiles` will specify a set of zero or more blobs
+  * `nsuccess`, `nfailed` and `naborted` will carry counts of how many records of each status are there in the result set. `naborted` will have value `0` unless the overall `status` is `BatchAborted`.
 * `err` will indicate the presence of any critical system error which prevented the function call from completing cleanly, or basic input error like invalid batch ID.
 
 ## `Alya.Batch.Abort()`
@@ -287,6 +291,10 @@ The input parameter is self-evident.
 **Processing**
 
 ```
+look for REDIS record for batch status. If the status is success/failed/aborted then
+    log with INFO priority that the abort failed
+    return with "err" set to some suitable error
+endif
 begin transaction
 SELECT FOR UPDATE the batches record for this batch, fetch the status field
 SELECT FOR UPDATE all records in batchrows for this batch
@@ -295,25 +303,29 @@ if batches.status is either "success" or "failed", then
     rollback transaction
     return with "err" set to some suitable error to indicate this
 endif
-UPDATE the batches record, set status == "aborted"
-UPDATE the batchrows records, set status == "aborted"
+UPDATE the batches record, set status = "aborted" set doneat = current time
+UPDATE the batchrows records for those where status == "queued" or "inprog",
+         set status = "aborted", doneat = current timestamp
 commit
+set the REDIS batch status record for this batch to `aborted` with an expiry time
+        100x of the number of seconds specified in ALYA_BATCHSTATUS_CACHEDUR_SEC
 ```
+
 **Response**
 
-The response will have `err` set to `nil` if all goes well, else will have some non-`nil` value otherwise. One cannot abort a completed batch.
+The response will have `err` set to `nil` if all goes well, else will have some non-`nil` value otherwise. One cannot abort a completed batch, *i.e.* a batch where `doneat` has been set.
 
 ## `Alya.SlowQuery.RegisterProcessor()`
 
 ``` golang
 type SlowQueryProcessor interface {
-    func DoSlowQuery(contextRaw any, inputRaw any)
-            (status BatchStatus_t, resultJSON string, messages []ErrorMessage,
+    func DoSlowQuery(initblock any, context JSONstr, input JSONstr)
+            (status BatchStatus_t, result JSONstr, messages []ErrorMessage,
              outputFiles map[string]string, err error)
 }
 type BatchProcessor interface {
-    func DoBatchJob(contextRaw any, line int, inputRaw any)
-            (status BatchStatus_t, resultJSON string, messages []ErrorMessage,
+    func DoBatchJob(initblock any, context JSONstr, line int, input JSONstr)
+            (status BatchStatus_t, result JSONstr, messages []ErrorMessage,
              blobRows map[string]string, err error)
 }
 func (s SlowQuery) RegisterProcessor(app string, op string, p SlowQueryProcessor)
@@ -324,21 +336,22 @@ func (b Batch)     RegisterProcessor(app string, op string, p BatchProcessor)
 The application code will need to include an implementation of the `SlowQueryProcessor` or `BatchProcessor` interface for every processing function it requires.
 
 This processing function will get
-* `contextRaw` as a Go data structure whose type definition only the application code knows. (Therefore the WSC which called `Batch.Submit()` or `SlowQuery.Submit()` and this processing function need to use the same `struct` for this.) This data structure must not have any pointers to any other data structures in the WSC code's memory, because there is typically going to be no shared address space between the caller of the `SlowQuery.Submit()` and the Go process where this processing function runs.
-* `inputRaw` as another Go data structure, whose features and constraints are the same as for `contextRaw`.
+* `initblock` as a Go data structure returned by the `ProcessInit()` function for this application. See `SlowQuery.RegisterProcessInitFunc()` and `Batch.RegisterProcessInitFunc()` functions below.
+* `context` as a JSON block whose structure only the application code knows.
+* `input` as another JSON block.
 * *(for batches)* `line` which specifies the (notional) line number in a (notional) input batchfile from where this job came
 
 This information will pertain to what we call "one row" or "one record of a batch". The processing function must open database connections to the application databases as needed and process this data, update business data records, *etc* as if it is a standalone CLI program. It will not get access to any Alya databases, therefore will not access `batches` or `batchrows`.
 
 The function will return
 * `status`: which will have the value either `BatchStatusSuccess` or `BatchStatusFailed`, nothing else
-* `resultJSON`: a string holding a JSON block in a structure which makes sense to the business application code. Alya will store this block in `batchrows` but will not inspect or process it. May be `nil` if the operation failed and no results are to be returned.
+* `result`: a string holding a JSON block in a structure which makes sense to the business application code. Alya will store this block in `batchrows` but will not inspect or process it. May be `nil` if the operation failed and no results are to be returned.
 * `messages`: an array of [`ErrorMessage` objects ](https://github.com/remiges-tech/alya/blob/a27d7e210496da22ef824dd9062b0e4a664d05ac/wscutils/wscutils.go#L43). May be `nil` if there are no errors and everything was a grand success.
 * (for slow queries) `outputfiles`: a hashmap of logical file names and their object IDs in the object store. May be `nil` if no output files are created
 * (for batches) `blobrows`: a hashmap of logical file names and the strings to be added to those files at the end of the full batch, to create output files. May be `nil` if this row of the batch does not contribute any lines to any output files.
 * `err`: will be `nil` in typical cases when there were no system errors, and will carry an error if the call could not complete correctly. NOTE that the errors reported by this parameter are not at all related to the errors reported by `messages`. If `err` is not `nil`, it must be assumed that `resultJSON` and `messages` both may be half-complete, or undefined, or useless. They must not be processed at all.
 
-The `SlowQuery.RegisterProcessor()` and `Batch.RegisterProcessor()` functions allow the business application to register their processor functions at startup time. If there are five kinds of batches and three kinds of slow queries in a business application, then five calls will be made to `Batch.RegisterProcessor()` and three to `SlowQuery.Processor()` at startup, in each program running these asynchronous threads. This means that there must be eight different `types` defined in the code which implement the `BatchProcessor` interface.
+The `SlowQuery.RegisterProcessor()` and `Batch.RegisterProcessor()` functions allow the business application to register their processor functions at startup time. If there are five kinds of batches and three kinds of slow queries in a business application, then five calls will be made to `Batch.RegisterProcessor()` and three to `SlowQuery.RegisterProcessor()` at startup, in each program running these asynchronous threads. This means that there must be eight different `types` defined in the code which implement the `SlowQueryProcessor` or `BatchProcessor` interface.
 
 # The job manager function
 
