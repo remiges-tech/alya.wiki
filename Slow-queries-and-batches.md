@@ -162,9 +162,27 @@ NOTE: if `batches.status` is `success`, `failed` or `aborted` and no REDIS recor
 **Response**
 
 The output parameters will be defined depending on whether `status` says `BatchTryLater` or not. If it says `BatchTryLater`, then none of the other parameters will carry useful data. If it carries some other value, then
-* `resultJSON` will carry a JSON data structure which will be unmarshalled by the caller to extract the result of the processing. It's possible that some of the fields in `resultJSON` may be object IDs in the object store, in case the processing function generated large data objects like reports as output. This parameter will be empty if `messages` carries processing errors.
+* `result` will carry a JSON data structure which will be unmarshalled by the caller to extract the result of the processing. It's possible that some of the fields in `result` may contain object IDs in the object store, in case the processing function generated large data objects like reports as output. `result` will be `nil` if `messages` carries processing errors.
 * `messages` will be an array of error messages in the `ErrorMessage` format supported by Alya (see [this file in the source](https://github.com/remiges-tech/alya/blob/a27d7e210496da22ef824dd9062b0e4a664d05ac/wscutils/wscutils.go#L43) for full details). This array will be empty if there is no error.
 * `err` will carry an error status as per Go convention. There is no correlation between the `status` field of the `batches` record having the value `success` and the value of this parameter. This parameter will indicate an error only in case of some sort of critical system error (*e.g.* database access error). If the error is at the level of business logic, then those errors will be reported in `messages`, not in `err`.
+
+The calling function must process the response in the following sequence:
+```
+if err != nil then
+    log CRITICAL errors
+    return
+endif
+if status == BatchTryLater or BatchAborted then
+    return the status
+endif
+if status == BatchSuccess then
+    unmarshall the "result" object and do your work
+else
+    unmarshall the "messages" array and process the errors
+endif
+return
+```
+
 
 ## `Alya.SlowQuery.Abort()`
 
