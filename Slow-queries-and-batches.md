@@ -374,13 +374,16 @@ global var batchprocessorfuncs     map[app+op]BatchProcessor
 
 func JobManager()
     var batchrows []BatchJob_t
+    var batchlist []string
 
     while forever do
         batchrows = []
+        batchlist = []
+
         BEGIN TRANSACTION
         batchrows = 
-            SELECT FOR UPDATE from batches, batchrows (with batches.id == batchrows.batch) WHERE
-                    batchrows.status == "queued" LIMIT ALYA_BATCHCHUNK_NROWS
+                SELECT FOR UPDATE from batches, batchrows (with batches.id == batchrows.batch) WHERE
+                        batchrows.status == "queued" LIMIT ALYA_BATCHCHUNK_NROWS
         UPDATE all batchrows.status to "inprog"
         if batches.status == "queued" for any of the batches, then
             UPDATE batches.status for that record to "inprog"
@@ -394,8 +397,11 @@ func JobManager()
             if thisrow.line == -1 then
                 continue
             endif
+            //
+            // get the initobject for this app ready
+            //
             if initobjects[thisrow.app] == nil then
-                initobjects[thisrow.app] = (initfuncs[thisrow.app])("INIT")
+                initobjects[thisrow.app] = (initfuncs[thisrow.app])(nil, "INIT")
                 if there is an error then
                     initobjects[thisrow.app] = nil
                     for each failedrow in batchrows whose failedrow.app == thisrow.app do
@@ -405,12 +411,13 @@ func JobManager()
                     continue
                 endif
             endif
+
             if thisrow.line == 0 then
                 //
-                // we are processing a slow query here, not a batch chunk
+                // we are processing a slow query here, not a batch row
                 //
                 processorfunc = slowqueryprocessorfuncs[thisrow.app+thisrow.op]
-                status, resultJSON, messages, outputfiles, err =
+                status, result, messages, outputfiles, err =
                             processorfunc.DoSlowQuery(initobjects[thisrow.app], thisrow.context, thisrow.input)
                 if err != nil then
                     log the event with CRITICAL priority; return
@@ -418,41 +425,30 @@ func JobManager()
                     log the event with CRITICAL priority; return
                 else
                     UPDATE the row in batches and in batchrows, set status, result, messages, doneat
-                    log the row with INFO priority including app, op, reqID
+                    log the row with INFO priority including app, op, reqID, status
                     update the REDIS status record for this job with 100x the CACHEDUR
                 endif
             else
                 //
-                // we are processing a chunk of a batch here
+                // we are processing one record of a batch here
                 //
                 processorfunc = batchprocessorfuncs[thisrow.app+thisrow.op]
                 //
-                // process the rows of the chunk
+                // process the row with this processorfunc
                 //
-                for each thisrow in M.rows do
-                    check in batchrows for a record matching this batch ID and line number
-                    if the record for this job do not exist in batchrows then
-                        log the event with CRITICAL priority
-                        return
-                    endif
-                    if batchrows.status != "queued" then
-                        log the event with CRITICAL priority; return
-                    endif
-                    set batchrows.status to "inprog"
-                    status, resultJSON, messages, blobrows, err = processorfunc(M.context, thisrow.input)
-                    if err != nil then
-                        log the event with CRITICAL priority; return
-                    else if ((status != success) and (status != failed)) then
-                        log the event with CRITICAL priority; return
-                    else
-                        begin transaction
-                        update the record in batchrows with result data
-                        update the "doneat" field in the batches record
-                        end transaction
-                        log the row with INFO priority including app, op, reqID
-                    endif
-                endfor
-                //
+                status, result, messages, blobrows, err =
+                            processorfunc.DoBatchJob(initobjects[thisrow.app], thisrow.context, thisrow.line, thisrow.input)
+                if err != nil then
+                    log the event with CRITICAL priority; continue
+                else if ((status != success) and (status != failed)) then
+                    log the event with CRITICAL priority; continue
+                else
+                    UPDATE the record in batchrows with status, result, messages, blobrows, doneat
+                    log the row with INFO priority including app, op, batchID, line, status
+                    append thisrow.batch to batchlist
+                endif
+
+                //   XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
                 // we have finished the chunk of the block at this point. We now check to see if this chunk
                 // was the last of the batch
                 //
