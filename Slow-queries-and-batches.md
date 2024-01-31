@@ -4,16 +4,15 @@ These things may not even be queries -- they may be updates, but may take a lot 
 
 # Architecture for slow queries
 
-The basic apparatus in Alya for supporting slow queries will be a set of asynchronous threads in each Alya instance, which will listen on a work queue, receive jobs in the form of messages, and will execute them. Therefore, a cluster of containers running Alya will have a shared message bus to link them.
+The basic apparatus in Alya for supporting slow queries will be a set of asynchronous threads in each Alya instance, which will poll a work queue, receive jobs, and execute them. Therefore, a cluster of containers running Alya will have a shared database with two tables.
 
 The steps will be as follows:
 1.  When a client application invokes a WSC which is implemented as a slow query, this WSC will do the following:
-    1.  Insert a new record in the `batches` table with a unique ID. This is called a "request ID".
-    1.  Push a message into the work queue with all the parameters from the request, plus any additional context parameters like the identity of the user who invoked the WSC
+    1.  Insert a new record in the `batches` table with a unique ID called a "request ID", and insert a new record in the `batchrows` table.
     1.  Respond to the caller with a response which includes the request ID, and asks the caller to "try later".
 1.  The client application then keeps polling the WSC every several seconds, supplying the request ID instead of the original parameters
-1.  In the meanwhile the message in the work queue is picked up by one of the asynchronous processing threads in one of the Alya instances in the cluster, and this thread then looks at the message "type" and calls the handler function for that "type" of jobs.
-1.  The asynchronous thread at some point finishes processing the request, and the handler function updates the record in the `batches` table with the appropriate results. Optionally, it also creates a blob, stores it in the object store, and notes the ID of this blob in the `batches` record
+1.  In the meanwhile the record in `batchrows` is picked up by one of the asynchronous processing threads in one of the Alya instances in the cluster, and this thread then looks at the message "type" and calls the handler function for that "type" of jobs. The asynchronous threads run a top level function referred to below as a batch manager, and this then calls type-specific handler functions. These handler functions are registered with Alya using `RegisterProcessor()` calls.
+1.  The asynchronous thread at some point finishes processing the request, and the handler function returns to the batch manager, which updates the record in the `batches` and `batchrows` tables with the appropriate results. Optionally, it also creates blobs, stores them in the object store, and notes their IDs in the `batches` record.
 1.  The next time the client calls the WSC with this request ID, the WSC looks up the record in `batches`, finds that the task is complete, and pulls out the results and sends them to the client.
 
 # Architecture for batch processing
@@ -22,13 +21,13 @@ Batches are a set of processing operations where one algorithm is applied to pro
 * distribute the processing operations across many servers if a cluster of servers is available, to complete a large batch in less time
 * track the progress of each unit such that if some of the unit operations are interrupted due to a partial system failure, the batch may be resumed or its unit operations re-distributed to healthy nodes
 
-A slow query, as defined by Alya, is a single operation which may take too long to be executed synchronously in one WSC. (Typical WSC response time expectations are at sub-second levels in most systems in the 21st century.) A batch is a (large) collection of operations, each of which may be fast enough to be executed synchronously in a WSC, but as a whole is always too time-taking to be done synchronously. Therefore, Alya provides a batch processing framework which incidentally is also used for slow queries.
+A slow query, as defined by Alya, is a single operation which may take too long to be executed synchronously in one WSC. (Typical WSC response time expectations are at sub-second levels in most systems in the 21st century.) A batch is a (large) collection of operations, each of which may or may not be fast enough to be executed synchronously in a WSC, but as a whole is too time-taking to be done synchronously and in terms of latency expectations, may be queued and executed in the interests of overall system load equalisation. Therefore, Alya provides a batch processing framework which incidentally is also used for slow queries.
 
 In the Alya batch processing framework, a WSC (or other component of the application, *e.g.* a CLI program) submits an entire batch to Alya. After this, it polls Alya every several seconds to check if the batch is complete.
 
-For batch processing, the business application makes one phone call and submits an entire batch of jobs to Alya. Alya then breaks up the array of jobs into blocks and pushes them out over a work queue to all the servers in the cluster, distributing the workload. All the asynchronous processing threads in the cluster pick up these messages as soon as they have some free resources. Each message contains one block, which is typically 10-100 jobs. Each processing thread completes its jobs and updates the results in a database table managed and maintained by Alya. Finally, when the entire batch is complete, Alya consolidates the results and gets ready to hand the full batch results back to the application code whenever it is asked.
+For batch processing, the business application makes one web service call and submits an entire batch of jobs to Alya. Alya then uploads the array of jobs into its `batchrows` table. All the asynchronous processing threads in the cluster pick up these rows in random order, in blocks or chunks, as soon as they have some free resources. Each chunk typically comprises 10-100 jobs. Each processing thread completes its jobs and updates the results in the `batchrows` and then `batches` tables maintained by Alya. Finally, when the entire batch is complete, Alya consolidates the results and gets ready to hand the full batch results back to the application code whenever it is asked.
 
-A slow query fits into this batch processing framework easily. It becomes a batch with one job. Everything else remains exactly the same as for a large batch.
+A slow query fits into this batch processing framework easily. It becomes a batch with one job. Everything else remains exactly the same as for a large batch. A batch may be viewed as an array of slow queries with a common tag called a batch ID, and a common processing operation.
 
 # Database tables
 
@@ -36,15 +35,17 @@ A slow query fits into this batch processing framework easily. It becomes a batc
 
 This table will contain
 * `id`: mandatory, a unique ID of the request or batch. Typically, this will be a UUID which the WSC will generate and insert
-* `app`: mandatory, enum, identifying the application which this request belongs to
+* `app`: mandatory, enum, identifying the application which this request belongs to. This allows the batch processing framework to be a shared service serving multiple applications.
 * `op`: mandatory, string, which names one of the different processing functions which are registered with this framework. (A processing function may be registered with the framework by a call to `Alya.SlowQ.RegisterProcessor()` by the application code.) If the application has three types of slow queries, then this field will have one of their three names. `op` means `operation`, and identifies which operation this request is asking to be performed. These operation names will be single-word, all-lower-case, corresponding to the syntax rules of identifiers in modern PL.
 * `context`: mandatory, a JSON block containing the user identity information and other context information if any. May be empty block.
-* `inputfile`: optional, string, filename. May be any string, Alya does not process this data. It is useful to store the name of a physical file or any other string to identify a physical file, email, or data block submitted to the application from some external source to trigger this batch.
-* `status`: mandatory, enum, may have one of the values `queued`, `inprog`, `success`, `failed` or `aborted`. Initially, a new record will have the value `queued`. When a processing function picks up one of the rows in `batchrows` corresponding to this batch, the status will change to `inprog`. The value will be changed to `success` after all the rows have been completed and there are zero errors, and will be set to `failed` after all the rows have been completed and even one row has `status == failed`.
-* `reqat`: mandatory, timestamp specifying the time at which the WSC enqueues this request and inserts this record in this table
+* `inputfile`: optional, string, filename. May be any string, Alya does not process this data. It is useful to store the name of a physical file or any other string to identify a physical file, email, or data block submitted to the application from some external source to trigger this batch. Note that this is expected to hold something of a few dozen or a few hundred bytes, like a file *name*, not a few megabytes like the contents of a datafile. Example: `"SIP-EOD-2024nov23_2330"`
+* `status`: mandatory, enum, may have one of the values `queued`, `inprog`, `success`, `failed` or `aborted`. Initially, a new record will have the value `queued`. When a processing function picks up one of the rows in `batchrows` corresponding to this batch, the status will change to `inprog`. The value will be changed to `success` after all the rows have been completed and there are zero errors, and will be set to `failed` after all the rows have been completed and one or more rows have `status == failed`. It will have the status `aborted` if the batch was aborted.
+* `reqat`: mandatory, timestamp specifying the time at which the WSC enqueues this request
 * `doneat`: initially `NULL`, contains the timestamp at which all rows of this operation are completed by the asynchronous processing function
 * `outputfiles`: initially `NULL`, contains a JSON object giving the logical names and object IDs of the output blobs or files generated by the batch run. Will be `NULL` even after the batch completes if no output files are generated.
-* `summarisinginprogress`: boolean, will be `false` most of the time, and will be set to `true` by the thread which is summarising and consolidating the batch results. It is used as a lock on the batch record. Check detailed specs of the batch manager function below.
+* `nsuccess`: integer, initially `NULL`, indicating how many rows of this batch have status `success` after the batch is complete.
+* `nfailed`: integer, initially `NULL`, indicating how many rows of this batch have status `failed` after the batch is complete.
+* `naborted`: integer, initially `NULL`, indicating how many rows of this batch have status `aborted` after the batch is complete. This value will be non-zero only if the batch as a whole has status `aborted`.
 
 The JSON object in `outputfiles` will have a set of one or more members of the form
 ```
@@ -53,7 +54,7 @@ The JSON object in `outputfiles` will have a set of one or more members of the f
     "errlist": "5060de66-ba96-11ee-af79-0ffa0d2bb863"
 }
 ```
-where, in the above example, two output files are generated at the end of the batch run. One has a logical name `tradesdone` and the value is an object ID for the file in the system's object store. The second has a logical name `errlist`. Each member of this JSON object will have a logical name indicating the purpose of that file (a purpose known only to the application code, not Alya) and a value which will be an object ID. The application code may do what it needs to with this information.
+where, in the above example, two output files are generated at the end of the batch run. One has a logical name `tradesdone` and the value is an object ID for the file in the system's object store. The second has a logical name `errlist` with another ID of another object. Each member of this JSON object will have a logical name indicating the purpose of that file (a purpose known only to the application code, not Alya) and a value which will be an object ID. The application code may do what it needs to with this information.
 
 ## The `batchrows` table
 
@@ -62,13 +63,13 @@ This table will contain
 * `batch`: mandatory, string, the ID from the `batches` table
 * `line`: mandatory, integer, giving the line number of this row from an input batchfile, in case a batchfile was used to fire the batch. In the case of single slow queries, this value will be `0`.
 * `input`: mandatory, a JSON block containing the input parameters passed by the client to the WSC. May be an empty JSON block.
-* `status`: mandatory, enum, may have one of the values `queued`, `inprog`, `success`, or `failed`. Initially, a new record will have the value `queued`. When a processing function picks up the request, the status will change to `inprog`. And so on.
+* `status`: mandatory, enum, may have one of the values `queued`, `inprog`, `success`, `failed` or `aborted`. Initially, a new record will have the value `queued`. When a processing function picks up the request, the status will change to `inprog`. And so on.
 * `reqat`: mandatory, timestamp specifying the time at which the WSC enqueues this request and inserts this record in this table
 * `doneat`: initially `NULL`, later contains the timestamp at which this operation is completed by the asynchronous processing function
 * `res`: initially `NULL`, the JSON block holding the results of the operation. Any result too big to fit into a "reasonable sized" WSC response will go into objects in an object store. If `messages` is not `NULL`, then this field will be `NULL`.
 * `blobrows`: initially `NULL`, this will be a JSON array with logical blobname (or filename, if we want to use older-generation terms) and row to be appended to that blob from this record. There may be no `blobrows` associated with this operation, so this field may remain `NULL`.
 * `messages`: initially `NULL`. At the end of the operation, this may be a JSON block with an array of errors generated by the request due to which the operation failed. If `res` is not `NULL`, then this field will be `NULL`.
-* `doneby`: initially `NULL`, a string in some format which indicates the server or container or Alya instance which processed this row.
+* `doneby`: initially `NULL`, a string in some format which indicates the server or container or Alya instance which processed this row. This value is set when a record is picked up for processing and its status is changed from `queued` to `inprog`.
 
 The idea of `blobrows` is to allow each row's processing to specify some ASCII text which must be appended to a text file. (Text files are stored as blobs in the system's object store.) The processing function can thus contribute a line or two to an aggregate batch output file which will be constructed from all the `blobrow` entries once the entire batch is processed. The `blobrows` JSON block will have a structure of this format:
 ``` json
@@ -87,19 +88,6 @@ The members of the `blobrows` object will finally match the members of the `outp
 
 The `line` column will have the value `0` and the `blobrows` column will be `NULL` for a slow query record. These columns only become useful for batches.
 
-# Message format for work queue
-
-The messages queued in the work queue will contain the following fields
-* `app`: as in `batches`: a one-word string
-* `op`: as in `batches`: a one-word string
-* `batch`: a batch ID: string
-* `context`: a binary block of data carrying context information about the request (*e.g.* the ID of the calling user, *etc*)
-* an array where each element contains
-  * `line`: a line number, an integer
-  * `input`: a binary block of data carrying information which only makes sense to the processing function
-
-The message format is exactly the same for batch chunks and single slow queries. In the case of slow queries, there is only one element in the array of the message, and the `line` field of that element has the value `0`.
-
 # Client API
 
 This API defines the functions exported by the Go library which will be used by the WSC to
@@ -109,12 +97,16 @@ This API defines the functions exported by the Go library which will be used by 
 * query Alya about the status of the batch, and
 * submit a processing function which Alya's asynchronous threads will call if a job of that matching type is submitted
 
+``` golang
+type JSONstr string
+```
+
 ## `Alya.SlowQuery.Submit()`
 
 This function used by the application code to submit a slow query to the batch processing framework.
 
 ``` golang
-func (S SlowQuery) Submit(app string, op string, contextJSON string, contextraw any, inputJSON string, inputraw any)
+func (S SlowQuery) Submit(app, op string, context, input JSONstr)
         (reqID string, err error)
 ```
 
@@ -123,15 +115,12 @@ func (S SlowQuery) Submit(app string, op string, contextJSON string, contextraw 
 All the parameters are mandatory.
 * `app`: gives the one-word name of the application whose processing function is to be invoked
 * `op`: gives the name or label of the operation. Alya will invoke the processing function associated with this name or label.
-* `contextJSON`: gives the JSON version of the context data to be used for processing the query. This JSON block will be stored in the `batches` table, and will never reach the processing function.
-* `contextraw`: gives the raw Go `struct` to be sent to the processing function. This raw data will not be processed by `SlowQuery.Submit()` -- it will be passed untouched *via* the message bus to the processing function to give context information, *e.g.* the calling user, her authorisation credentials, the IP address she's invoking this WSC from, and any other information the business application thinks is useful.
-* `inputJSON`, `inputraw`: used in ways analogous to `contextJSON` and `contextraw`. This is the set of fields received by the WSC in its request, which will directly be useful for processing the request.
+* `context`: gives the JSON version of the context data to be used for processing the query. This JSON block will be stored in the `batches` table and will be picked up by the processing function. It may include the user's authorisation credentials, the IP address she's invoking this WSC from, and any other information the processing function thinks is useful.
+* `input`: used in ways analogous to `context`. This is the set of fields received by the WSC in its request, which will directly be useful for processing the request.
 
 **Processing**
 
-This function will generate a unique request ID, write a record in `batches`, a record in `batchrows`, and queue a message in the message bus work queue. This message will carry `app`, `op`, the request ID and `contextraw`, and one element in its data array with
-* `line` set to `0`,
-* `inputraw` from the input parameters
+This function will generate a unique request ID, write a record in `batches` and a record in `batchrows`.
 
 **Response**
 
@@ -153,7 +142,7 @@ const(
     BatchAborted
 )
 func (S SlowQuery) Done(reqID string)
-            (status BatchStatus_t, resultJSON string, messages []AlyaMessage_t, err error)
+            (status BatchStatus_t, result JSONstr, messages []Alya.ErrorMessage, err error)
 ```
 
 **Request**
@@ -166,9 +155,7 @@ The function will check REDIS to see if there is any entry with a key which look
 ```
 ALYA_BATCHSTATUS_e7a6f2b0-ba91-11ee-a1e9-1ff5fe17fe87
 ```
-If such a key exists, then the value will be any of the five values used in the `status` column of `batches`. If such a key exists, the code will decide its action based on this value. Else it will look up the record in `batches` to see if `status` is `success`, `failed` or `aborted`. If it is `success` or `failure`, it will return the data from the corresponding `batchrows` table in the format specified and set `status` to `BatchSuccess` or `BatchFailed` as the case may be. In the case of an aborted batch, there will be no record in `batchrows`, therefore no data will be retrieved from that table and returned; `status` will be set to `BatchAborted`. Else if the value is not any of these three, the function will return `status` as `BatchTryLater`, and will insert a record into REDIS with the key in the format given, the value as the status as extracted from the database, and an expiry time of duration configurable *via* the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`. This figure will be an integer number of seconds, typically of the order of 15-60.
-
-In the key format given above, the substring after `BATCHSTATUS` is the request ID of the slow query.
+where the substring after `BATCHSTATUS` is the request ID of the slow query. If such a key exists, then the value will be any of the five values used in the `status` column of `batches`. If such a key exists, the code will decide its action based on this value. Else it will look up the record in `batches` to see if `status` is `success`, `failed` or `aborted`. If it is `success` or `failure`, it will return the data from the corresponding `batchrows` table in the format specified and set `status` to `BatchSuccess` or `BatchFailed` as the case may be. In the case of an aborted batch, there will be no useful data in `batchrows`, therefore no data will be retrieved from that table and returned; `status` will be set to `BatchAborted`. Else if the value is not any of these three, the function will return `status` as `BatchTryLater`, and will insert a record into REDIS with the key in the format given, the value as the status as extracted from the database, and an expiry time of duration configurable *via* the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`. This figure will be an integer number of seconds, typically of the order of 15-60.
 
 NOTE: if `batches.status` is `success`, `failed` or `aborted` and no REDIS record was found for this batch, then the new REDIS record inserted will have an expiry time 100x of the number of seconds specified in the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`.
 
