@@ -359,7 +359,7 @@ When batch chunks or slow queries come through the message bus to the Alya insta
 
 This function will operate the following way:
 ```
-type work_queue_message_t struct {
+type BatchJob_t struct {
     app      string
     op       string
     batch    string 
@@ -367,117 +367,142 @@ type work_queue_message_t struct {
     line     integer
     input    structure
 }
-func JobManager(M work_queue_message_t)
+global var initobjects             map[string]any
+global var initfuncs               map[app]AppInitProcessor
+global var slowqueryprocessorfuncs map[app+op]SlowQueryProcessor
+global var batchprocessorfuncs     map[app+op]BatchProcessor
 
+func JobManager()
+    var batchrows []BatchJob_t
 
-    if count(M.rows == 1) and (M.rows[0].line == 0) then
-        //
-        // we are processing a slow query here, not a batch chunk
-        //
-        processorfunc = pull out from the slowquery set by matching "app" and "op"
-        if the records for this job do not exist in batches and batchrows then
-            log the event with CRITICAL priority; return
+    while forever do
+        batchrows = []
+        BEGIN TRANSACTION
+        batchrows = 
+            SELECT FOR UPDATE from batches, batchrows (with batches.id == batchrows.batch) WHERE
+                    batchrows.status == "queued" LIMIT ALYA_BATCHCHUNK_NROWS
+        UPDATE all batchrows.status to "inprog"
+        if batches.status == "queued" for any of the batches, then
+            UPDATE batches.status for that record to "inprog"
         endif
-        if batches.status or batchrows.status != "queued" then
-            log the event with CRITICAL priority; return
+        COMMIT TRANSACTION
+        if batchrows == empty then
+            sleep for a random number of seconds between 30 and 60 secs
+            continue
         endif
-        set batches.status and batchrows.status to "inprog"
-        status, resultJSON, messages, outputfiles, err = processorfunc(M.context, M.rows[0].input)
-        if err != nil then
-            log the event with CRITICAL priority; return
-        else if ((status != success) and (status != failed)) then
-            log the event with CRITICAL priority; return
-        else
-            update the row in batches and in batchrows with result data
-            log the row with INFO priority including app, op, reqID
-            update the REDIS status record for this job
-        endif
-    else
-        //
-        // we are processing a chunk of a batch here
-        //
-        processorfunc = pull out from the batch set by matching "app" and "op"
-        if the record for this job does not exist in batches, then
-            log the event with CRITICAL priority; return
-        endif
-        if the record for this job in batches has status "success" or "failed" or "aborted" then
-            log the event with CRITICAL priority; return
-        endif
-        if the record for this job in batches has the status "queued" then
-            set the status to "inprog"
-        endif
-        //
-        // process the rows of the chunk
-        //
-        for each thisrow in M.rows do
-            check in batchrows for a record matching this batch ID and line number
-            if the record for this job do not exist in batchrows then
-                log the event with CRITICAL priority
-                return
+        for each thisrow in batchrows do
+            if thisrow.line == -1 then
+                continue
             endif
-            if batchrows.status != "queued" then
-                log the event with CRITICAL priority; return
-            endif
-            set batchrows.status to "inprog"
-            status, resultJSON, messages, blobrows, err = processorfunc(M.context, thisrow.input)
-            if err != nil then
-                log the event with CRITICAL priority; return
-            else if ((status != success) and (status != failed)) then
-                log the event with CRITICAL priority; return
-            else
-                begin transaction
-                update the record in batchrows with result data
-                update the "doneat" field in the batches record
-                end transaction
-                log the row with INFO priority including app, op, reqID
-            endif
-        endfor
-        //
-        // we have finished the chunk of the block at this point. We now check to see if this chunk
-        // was the last of the batch
-        //
-        begin transaction
-        SELECT FOR UPDATE the record for this batch in batches, fetch the "doneat" field
-        if doneat is not NULL then
-            //
-            // some other thread is summarising or has summarised this
-            // batch, I'll quietly exit
-            //
-            rollback transaction
-            log details at INFO level
-            return
-        else
-            //
-            // I may have to summarise, if the batch is complete
-            //
-            SELECT FOR UPDATE count of(all records from batchrows for this batch whose status is other than "success" or "failed")
-            if count > 0 then
-                //
-                // the batch is not yet complete, some rows are pending, so I'll quietly unlock the locks and exit
-                //
-                rollback transaction
-                log details at INFO level
-                return
-            endif
-            //
-            // the batch is complete, my chunk was the last one, and the batch has not been summarised,
-            // so I will have to do it, else no one else will
-            //
-            for each thisrow in (SELECT FOR UPDATE blobrows from all the batchrows records for this batch, sorted by "line") do
-                if the thisrow.blobrows names a new logical file which has not been created then
-                    create that file in tmp storage
+            if initobjects[thisrow.app] == nil then
+                initobjects[thisrow.app] = (initfuncs[thisrow.app])("INIT")
+                if there is an error then
+                    initobjects[thisrow.app] = nil
+                    for each failedrow in batchrows whose failedrow.app == thisrow.app do
+                        failedrow.line = -1
+                        UPDATE batchrows record for this entry set status to "queued"
+                    endfor
+                    continue
                 endif
-                append the blobrows strings to the appropriate files
-            endfor
-            for each logical file thus created do
-                move the tmp file to an object in the object store
-            endfor
-            update the "outputfiles" field in the batches record with the list of object IDs
-            update "status" and "doneat" for the batches record, set "doneat" to the current timestamp
-            commit transaction
-            update the status in the REDIS record for this batch
-        endif
-    endif
+            endif
+            if thisrow.line == 0 then
+                //
+                // we are processing a slow query here, not a batch chunk
+                //
+                processorfunc = slowqueryprocessorfuncs[thisrow.app+thisrow.op]
+                status, resultJSON, messages, outputfiles, err =
+                            processorfunc.DoSlowQuery(initobjects[thisrow.app], thisrow.context, thisrow.input)
+                if err != nil then
+                    log the event with CRITICAL priority; return
+                else if ((status != success) and (status != failed)) then
+                    log the event with CRITICAL priority; return
+                else
+                    UPDATE the row in batches and in batchrows, set status, result, messages, doneat
+                    log the row with INFO priority including app, op, reqID
+                    update the REDIS status record for this job with 100x the CACHEDUR
+                endif
+            else
+                //
+                // we are processing a chunk of a batch here
+                //
+                processorfunc = batchprocessorfuncs[thisrow.app+thisrow.op]
+                //
+                // process the rows of the chunk
+                //
+                for each thisrow in M.rows do
+                    check in batchrows for a record matching this batch ID and line number
+                    if the record for this job do not exist in batchrows then
+                        log the event with CRITICAL priority
+                        return
+                    endif
+                    if batchrows.status != "queued" then
+                        log the event with CRITICAL priority; return
+                    endif
+                    set batchrows.status to "inprog"
+                    status, resultJSON, messages, blobrows, err = processorfunc(M.context, thisrow.input)
+                    if err != nil then
+                        log the event with CRITICAL priority; return
+                    else if ((status != success) and (status != failed)) then
+                        log the event with CRITICAL priority; return
+                    else
+                        begin transaction
+                        update the record in batchrows with result data
+                        update the "doneat" field in the batches record
+                        end transaction
+                        log the row with INFO priority including app, op, reqID
+                    endif
+                endfor
+                //
+                // we have finished the chunk of the block at this point. We now check to see if this chunk
+                // was the last of the batch
+                //
+                begin transaction
+                SELECT FOR UPDATE the record for this batch in batches, fetch the "doneat" field
+                if doneat is not NULL then
+                    //
+                    // some other thread is summarising or has summarised this
+                    // batch, I'll quietly exit
+                    //
+                    rollback transaction
+                    log details at INFO level
+                    return
+                else
+                    //
+                    // I may have to summarise, if the batch is complete
+                    //
+                    SELECT FOR UPDATE count of(all records from batchrows for this batch whose status is other than "success" or "failed")
+                    if count > 0 then
+                        //
+                        // the batch is not yet complete, some rows are pending, so I'll quietly unlock the locks and exit
+                        //
+                        rollback transaction
+                        log details at INFO level
+                        return
+                    endif
+                    //
+                    // the batch is complete, my chunk was the last one, and the batch has not been summarised,
+                    // so I will have to do it, else no one else will
+                    //
+                    for each thisrow in (SELECT FOR UPDATE blobrows from all the batchrows records for this batch, sorted by "line") do
+                        if the thisrow.blobrows names a new logical file which has not been created then
+                            create that file in tmp storage
+                        endif
+                        append the blobrows strings to the appropriate files
+                    endfor
+                    for each logical file thus created do
+                        move the tmp file to an object in the object store
+                    endfor
+                    update the "outputfiles" field in the batches record with the list of object IDs
+                    update "status" and "doneat" for the batches record, set "doneat" to the current timestamp
+                    commit transaction
+                    update the status in the REDIS record for this batch
+                endif
+            endif
+            if there were no records processed in the last iteration
+                sleep for a random number of seconds
+            endif
+        endfor each thisrow
+    endwhileforever
 end func
 ```
 
