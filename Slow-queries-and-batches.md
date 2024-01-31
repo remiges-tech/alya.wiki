@@ -237,14 +237,14 @@ This function will be used by the application code to poll the batch processing 
 type BatchOutput_t struct {
     line     int
     status   BatchStatus_t
-    res      string
-    messages string
+    res, messages JSONstr
 }
 func (B Batch) Done(batchID string)
             (status BatchStatus_t, batchOutput []BatchOutput_t, outputFiles map[string]string, 
              nsuccess, nfailed, naborted int,
              err error)
 ```
+
 **Request**
 
 The input parameter is self evident.
@@ -271,7 +271,7 @@ NOTE: if `batches.status` is `success`, `failed` or `aborted` and no REDIS recor
 
 The return parameters are
 * `status` which will carry one of the values of `BatchStatus_t`.
-* If `status` carries the value `BatchAborted`, `BatchFailed` or `BatchSuccess`, then
+* If `status` is `BatchAborted`, `BatchFailed` or `BatchSuccess`, then
   * `batchOutput` will carry useful data, one entry per record of the batch
   * `outputFiles` will specify a set of zero or more blobs
   * `nsuccess`, `nfailed` and `naborted` will carry counts of how many records of each status are there in the result set. `naborted` will have value `0` unless the overall `status` is `BatchAborted`.
@@ -355,20 +355,21 @@ The `SlowQuery.RegisterProcessor()` and `Batch.RegisterProcessor()` functions al
 
 # The job manager function
 
-When batch chunks or slow queries come through the message bus to the Alya instances, there will be one function which will be called by the message bus consumer code, to handle the message. This function will inturn call the appropriate `DoBatchJob()` function, process its output, update `batches` and `batchjobs`, *etc*. We refer to this function as the job manager.
+When batch chunks or slow queries come through the message bus to the Alya instances, there will be one function which will be called by the message bus consumer code, to handle the message. This function will in turn call the appropriate `DoSlowQuery()` or `DoBatchJob()` function, process its output, update `batches` and `batchjobs`, *etc*. We refer to this function as the job manager.
 
 This function will operate the following way:
 ```
 type work_queue_message_t struct {
-   app      string
-   op       string
-   batch    string 
-   context  structure
-   rows     array of
-        line   integer
-        input  structure
+    app      string
+    op       string
+    batch    string 
+    context  structure
+    line     integer
+    input    structure
 }
-func BatchManager(M work_queue_message_t)
+func JobManager(M work_queue_message_t)
+
+
     if count(M.rows == 1) and (M.rows[0].line == 0) then
         //
         // we are processing a slow query here, not a batch chunk
