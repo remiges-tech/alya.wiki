@@ -438,7 +438,8 @@ func JobManager()
                 // process the row with this processorfunc
                 //
                 status, result, messages, blobrows, err =
-                            processorfunc.DoBatchJob(initobjects[thisrow.app], thisrow.context, thisrow.line, thisrow.input)
+                            processorfunc.DoBatchJob(initobjects[thisrow.app],
+                                                     thisrow.context, thisrow.line, thisrow.input)
                 if err != nil then
                     log the event with CRITICAL priority; continue
                 else if ((status != success) and (status != failed)) then
