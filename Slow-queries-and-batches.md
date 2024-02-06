@@ -401,7 +401,7 @@ func JobManager()
             // get the initobject for this app ready
             //
             if initobjects[thisrow.app] == nil then
-                initobjects[thisrow.app] = (initfuncs[thisrow.app])(nil, "INIT")
+                initobjects[thisrow.app] = (initfuncs[thisrow.app]).init()
                 if there is an error then
                     initobjects[thisrow.app] = nil
                     for each failedrow in batchrows whose failedrow.app == thisrow.app do
@@ -459,49 +459,60 @@ func JobManager()
         //
         // we have finished a set of records at this point. We now check to see
         // if any of the batches we have processed has now been completed due to
-        // our processing. If yes, then we need to summarise and close the batch
-        // as a whole.
+        // our processing. In other words, were the records we processed in this
+        // the last few records of the batch? If yes, then we have completed the
+        // batch. If yes, then we need to summarise and close the batch as a whole.
         //
-        begin transaction
-        SELECT FOR UPDATE the record for this batch in batches, fetch the "doneat" field
-        if doneat is not NULL then
-            //
-            // some other thread is summarising or has summarised this
-            // batch, I'll quietly exit
-            //
-            rollback transaction
-            log details at INFO level
-            continue
-        endif
-        //
-        // I may have to summarise, if the batch is complete
-        //
-        SELECT FOR UPDATE all records from batchrows for this batch whose status is "queued" or "inprog"
-        if count of records > 0 then
-            //
-            // the batch is not yet complete, some rows are pending, so I'll quietly unlock the locks and exit
-            //
-            rollback transaction
-            log details at INFO level
-            continue
-        endif
-        //
-        // the batch is complete, my chunk was the last one, and the batch has not been summarised,
-        // so I will have to do it, else no one else will
-        //
-        for each onerow in (SELECT FOR UPDATE blobrows from all the batchrows records for this batch, sorted by "line") do
-            if the onerow.blobrows names a new logical file which has not been created then
-                create that file in tmp storage
+
+        for each onebatch in batchlist do
+            begin transaction
+            SELECT FOR UPDATE from batches where batches.id == onebatch, fetch the "doneat" field
+            if doneat is not NULL then
+                //
+                // some other thread is summarising or has summarised this
+                // batch, I'll quietly exit
+                //
+                rollback transaction
+                log details at INFO level
+                continue
             endif
-            append the blobrows strings to the appropriate files
-        endfor
-        for each logical file thus created do
-            move the tmp file to an object in the object store
-        endfor
-        update the "outputfiles" field in the batches record with a JSON block containing the list of object IDs
-        update "status" to "success", "doneat" to current timestamp, for the batches record
-        commit transaction
-        update the status in the REDIS record for this batch with expiry time 100x of usual cache duration
+            //
+            // I may have to summarise, if the batch is complete
+            //
+            SELECT FOR UPDATE all records from batchrows where batchrows.batch == onebatch
+                              WHERE status is "queued" or "inprog"
+            if count of records > 0 then
+                //
+                // the batch is not yet complete, some rows are pending, so I'll quietly unlock the locks and exit
+                //
+                rollback transaction
+                log details at INFO level
+                continue
+            endif
+            //
+            // the batch is complete, no records pending, and the batch has not been summarised,
+            // so I will have to do it, else no one else will
+            //
+            for each onerow in (SELECT FOR UPDATE blobrows from all the batchrows records for this batch, sorted by "line") do
+                if the onerow.blobrows names a new logical file which has not been created then
+                    create that file in tmp storage
+                endif
+                append the blobrows strings to the appropriate files
+            endfor
+            for each logical file thus created do
+                move the tmp file to an object in the object store
+            endfor
+            update the "outputfiles" field in the batches record with a JSON block containing the list of object IDs
+            update the "nsuccess", "nfailed", "naborted" counts in the batches record for onebatch
+            update batches record for onebatch, "status" to "success" or "failed", "doneat" to current timestamp
+            commit transaction
+            update the status in the REDIS record for this batch with expiry time 100x of usual cache duration
+        endfor each onebatch in batchlist[]
+
+        for each initobj in values_of(initobjects[]) do
+            initobj.close()
+        done
+        initobjects = []    // initialise to an empty map
 
         if there were no records processed in the last iteration
             sleep for a random number of seconds
