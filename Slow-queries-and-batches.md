@@ -336,7 +336,7 @@ func (b Batch)     RegisterProcessor(app string, op string, p BatchProcessor)
 The application code will need to include an implementation of the `SlowQueryProcessor` or `BatchProcessor` interface for every processing function it requires.
 
 This processing function will get
-* `initblock` as a Go data structure returned by the `ProcessInit()` function for this application. See `SlowQuery.RegisterProcessInitFunc()` and `Batch.RegisterProcessInitFunc()` functions below.
+* `initblock` as a Go data structure returned by the `ProcessInit()` function for this application. See `RegisterProcessInit()` and `RegisterProcessInit()` functions below.
 * `context` as a JSON block whose structure only the application code knows.
 * `input` as another JSON block.
 * *(for batches)* `line` which specifies the (notional) line number in a (notional) input batchfile from where this job came
