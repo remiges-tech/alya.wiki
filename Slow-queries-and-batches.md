@@ -453,57 +453,59 @@ func JobManager()
                     log the row with INFO priority including app, op, batchID, line, status
                     append thisrow.batch to batchlist
                 endif
-
-                //
-                // we have finished the chunk of the block at this point. We now check to see
-                // if this chunk was the last of the batch
-                //
-                begin transaction
-                SELECT FOR UPDATE the record for this batch in batches, fetch the "doneat" field
-                if doneat is not NULL then
-                    //
-                    // some other thread is summarising or has summarised this
-                    // batch, I'll quietly exit
-                    //
-                    rollback transaction
-                    log details at INFO level
-                    return
-                else
-                    //
-                    // I may have to summarise, if the batch is complete
-                    //
-                    SELECT FOR UPDATE all records from batchrows for this batch whose status is "queued" or "inprog"
-                    if count of records > 0 then
-                        //
-                        // the batch is not yet complete, some rows are pending, so I'll quietly unlock the locks and exit
-                        //
-                        rollback transaction
-                        log details at INFO level
-                        return
-                    endif
-                    //
-                    // the batch is complete, my chunk was the last one, and the batch has not been summarised,
-                    // so I will have to do it, else no one else will
-                    //
-                    for each onerow in (SELECT FOR UPDATE blobrows from all the batchrows records for this batch, sorted by "line") do
-                        if the onerow.blobrows names a new logical file which has not been created then
-                            create that file in tmp storage
-                        endif
-                        append the blobrows strings to the appropriate files
-                    endfor
-                    for each logical file thus created do
-                        move the tmp file to an object in the object store
-                    endfor
-                    update the "outputfiles" field in the batches record with a JSON block containing the list of object IDs
-                    update "status" to "success", "doneat" to current timestamp, for the batches record
-                    commit transaction
-                    update the status in the REDIS record for this batch with expiry time 100x of usual cache duration
-                endif
-            endif
-            if there were no records processed in the last iteration
-                sleep for a random number of seconds
             endif
         endfor each thisrow
+
+        //
+        // we have finished a set of records at this point. We now check to see
+        // if any of the batches we have processed has now been completed due to
+        // our processing. If yes, then we need to summarise and close the batch
+        // as a whole.
+        //
+        begin transaction
+        SELECT FOR UPDATE the record for this batch in batches, fetch the "doneat" field
+        if doneat is not NULL then
+            //
+            // some other thread is summarising or has summarised this
+            // batch, I'll quietly exit
+            //
+            rollback transaction
+            log details at INFO level
+            continue
+        endif
+        //
+        // I may have to summarise, if the batch is complete
+        //
+        SELECT FOR UPDATE all records from batchrows for this batch whose status is "queued" or "inprog"
+        if count of records > 0 then
+            //
+            // the batch is not yet complete, some rows are pending, so I'll quietly unlock the locks and exit
+            //
+            rollback transaction
+            log details at INFO level
+            continue
+        endif
+        //
+        // the batch is complete, my chunk was the last one, and the batch has not been summarised,
+        // so I will have to do it, else no one else will
+        //
+        for each onerow in (SELECT FOR UPDATE blobrows from all the batchrows records for this batch, sorted by "line") do
+            if the onerow.blobrows names a new logical file which has not been created then
+                create that file in tmp storage
+            endif
+            append the blobrows strings to the appropriate files
+        endfor
+        for each logical file thus created do
+            move the tmp file to an object in the object store
+        endfor
+        update the "outputfiles" field in the batches record with a JSON block containing the list of object IDs
+        update "status" to "success", "doneat" to current timestamp, for the batches record
+        commit transaction
+        update the status in the REDIS record for this batch with expiry time 100x of usual cache duration
+
+        if there were no records processed in the last iteration
+            sleep for a random number of seconds
+        endif
     endwhileforever
 end func
 ```
