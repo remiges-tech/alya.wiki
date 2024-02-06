@@ -315,7 +315,7 @@ set the REDIS batch status record for this batch to "aborted" with an expiry tim
 
 The response will have `err` set to `nil` if all goes well, else will have some non-`nil` value otherwise. One cannot abort a completed batch, *i.e.* a batch where `doneat` has been set.
 
-## `Alya.SlowQuery.RegisterProcessor()`
+## The `RegisterProcessor()` functions
 
 ``` golang
 type SlowQueryProcessor interface {
