@@ -355,7 +355,7 @@ The `SlowQuery.RegisterProcessor()` and `Batch.RegisterProcessor()` functions al
 
 # The job manager function
 
-When batch chunks or slow queries come through the message bus to the Alya instances, there will be one function which will be called by the message bus consumer code, to handle the message. This function will in turn call the appropriate `DoSlowQuery()` or `DoBatchJob()` function, process its output, update `batches` and `batchjobs`, *etc*. We refer to this function as the job manager.
+There will be one function which will be started at startup in a separate thread, and will work in an infinite loop. This function will pull out rows from `batchrows` with `status == queued` and call the appropriate `DoSlowQuery()` or `DoBatchJob()` function, process the values returned by that function, update `batches` and `batchjobs`, *etc*, and then rinse and repeat. We refer to this function as the job manager.
 
 This function will operate the following way:
 ```
