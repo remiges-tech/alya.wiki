@@ -418,7 +418,8 @@ func JobManager()
                 //
                 processorfunc = slowqueryprocessorfuncs[thisrow.app+thisrow.op]
                 status, result, messages, outputfiles, err =
-                            processorfunc.DoSlowQuery(initobjects[thisrow.app], thisrow.context, thisrow.input)
+                            processorfunc.DoSlowQuery(initobjects[thisrow.app],
+                                                      thisrow.context, thisrow.input)
                 if err != nil then
                     log the event with CRITICAL priority; return
                 else if ((status != success) and (status != failed)) then
