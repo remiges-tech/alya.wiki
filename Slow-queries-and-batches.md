@@ -421,7 +421,9 @@ func JobManager()
                             processorfunc.DoSlowQuery(initobjects[thisrow.app],
                                                       thisrow.context, thisrow.input)
                 if err != nil then
-                    log the event with CRITICAL priority; return
+                    log the event with CRITICAL priority
+                    set batch.status and batchrows.status to "queued"
+                    continue
                 else if ((status != success) and (status != failed)) then
                     log the event with CRITICAL priority; return
                 else
@@ -441,7 +443,9 @@ func JobManager()
                             processorfunc.DoBatchJob(initobjects[thisrow.app],
                                                      thisrow.context, thisrow.line, thisrow.input)
                 if err != nil then
-                    log the event with CRITICAL priority; continue
+                    log the event with CRITICAL priority
+                    set batch.status and batchrows.status to "queued"
+                    continue
                 else if ((status != success) and (status != failed)) then
                     log the event with CRITICAL priority; continue
                 else
@@ -450,9 +454,9 @@ func JobManager()
                     append thisrow.batch to batchlist
                 endif
 
-                //   XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX
-                // we have finished the chunk of the block at this point. We now check to see if this chunk
-                // was the last of the batch
+                //
+                // we have finished the chunk of the block at this point. We now check to see
+                // if this chunk was the last of the batch
                 //
                 begin transaction
                 SELECT FOR UPDATE the record for this batch in batches, fetch the "doneat" field
@@ -468,8 +472,8 @@ func JobManager()
                     //
                     // I may have to summarise, if the batch is complete
                     //
-                    SELECT FOR UPDATE count of(all records from batchrows for this batch whose status is other than "success" or "failed")
-                    if count > 0 then
+                    SELECT FOR UPDATE all records from batchrows for this batch whose status is "queued" or "inprog"
+                    if count of records > 0 then
                         //
                         // the batch is not yet complete, some rows are pending, so I'll quietly unlock the locks and exit
                         //
@@ -481,8 +485,8 @@ func JobManager()
                     // the batch is complete, my chunk was the last one, and the batch has not been summarised,
                     // so I will have to do it, else no one else will
                     //
-                    for each thisrow in (SELECT FOR UPDATE blobrows from all the batchrows records for this batch, sorted by "line") do
-                        if the thisrow.blobrows names a new logical file which has not been created then
+                    for each onerow in (SELECT FOR UPDATE blobrows from all the batchrows records for this batch, sorted by "line") do
+                        if the onerow.blobrows names a new logical file which has not been created then
                             create that file in tmp storage
                         endif
                         append the blobrows strings to the appropriate files
@@ -490,10 +494,10 @@ func JobManager()
                     for each logical file thus created do
                         move the tmp file to an object in the object store
                     endfor
-                    update the "outputfiles" field in the batches record with the list of object IDs
-                    update "status" and "doneat" for the batches record, set "doneat" to the current timestamp
+                    update the "outputfiles" field in the batches record with a JSON block containing the list of object IDs
+                    update "status" to "success", "doneat" to current timestamp, for the batches record
                     commit transaction
-                    update the status in the REDIS record for this batch
+                    update the status in the REDIS record for this batch with expiry time 100x of usual cache duration
                 endif
             endif
             if there were no records processed in the last iteration
