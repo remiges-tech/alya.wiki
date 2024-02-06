@@ -362,7 +362,8 @@ This function will operate the following way:
 type BatchJob_t struct {
     app      string
     op       string
-    batch    string 
+    batch    string
+    rowid    int     // unique row ID from batchrows table
     context  structure
     line     integer
     input    structure
@@ -373,28 +374,38 @@ global var slowqueryprocessorfuncs map[app+op]SlowQueryProcessor
 global var batchprocessorfuncs     map[app+op]BatchProcessor
 
 func JobManager()
-    var batchrows []BatchJob_t
-    var batchlist []string
+    var blockofrowsrows []BatchJob_t
+    var batchlist       []string
 
     while forever do
-        batchrows = []
+        blockofrows = []
         batchlist = []
 
         BEGIN TRANSACTION
-        batchrows = 
+        blockofrows = 
                 SELECT FOR UPDATE from batches, batchrows (with batches.id == batchrows.batch) WHERE
                         batchrows.status == "queued" LIMIT ALYA_BATCHCHUNK_NROWS
-        UPDATE all batchrows.status to "inprog"
+        if blockofrows == empty then
+            sleep for a random number of seconds between 30 and 60 secs
+            log DEBUG the sleep duration
+            continue
+        endif
+        for each row in blockofrows do
+            UPDATE batchrows, set status to "inprog"
+        endfor
         if batches.status == "queued" for any of the batches, then
             UPDATE batches.status for that record to "inprog"
         endif
         COMMIT TRANSACTION
-        if batchrows == empty then
-            sleep for a random number of seconds between 30 and 60 secs
-            continue
-        endif
-        for each thisrow in batchrows do
+        for each thisrow in blockofrows do
             if thisrow.line == -1 then
+                //
+                // this means we had picked up this row, it's not yet processed, but we tried 
+                // calling the initfunc() for this app and the call failed, so we can't process
+                // row at least temporarily. We'll try running the initfunc() again in the next
+                // iteration. Till then, all the rows which are for this app will need to be
+                // skipped.
+                //
                 continue
             endif
             //
@@ -404,8 +415,8 @@ func JobManager()
                 initobjects[thisrow.app] = (initfuncs[thisrow.app]).init()
                 if there is an error then
                     initobjects[thisrow.app] = nil
-                    for each failedrow in batchrows whose failedrow.app == thisrow.app do
-                        failedrow.line = -1
+                    for i in blockofrows blockofrows[i].app == thisrow.app do
+                        blockofrows[i].line = -1
                         UPDATE batchrows record for this entry set status to "queued"
                     endfor
                     continue
@@ -513,6 +524,8 @@ func JobManager()
             initobj.close()
         done
         initobjects = []    // initialise to an empty map
+        blockofrows = []
+        batchlist   = []
 
         if there were no records processed in the last iteration
             sleep for a random number of seconds
