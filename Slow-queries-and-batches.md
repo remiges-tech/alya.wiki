@@ -307,7 +307,7 @@ UPDATE the batches record, set status = "aborted" set doneat = current time
 UPDATE the batchrows records for those where status == "queued" or "inprog",
          set status = "aborted", doneat = current timestamp
 commit
-set the REDIS batch status record for this batch to `aborted` with an expiry time
+set the REDIS batch status record for this batch to "aborted" with an expiry time
         100x of the number of seconds specified in ALYA_BATCHSTATUS_CACHEDUR_SEC
 ```
 
