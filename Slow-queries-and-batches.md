@@ -371,7 +371,7 @@ This approach allows the init function to open database connections, initialize 
 
 For each `app` which has batch processing or slow queries, the application developer will need to write:
 * one data type which implements the `Initializer` interface, which has one function which creates and returns an `InitBlock`. (In OO parlance, `Initializer` is a static class which just has one method, `Init()`, which is a constructor for an `InitBlock` instance.)
-* one data type which implements the `InitBlock` interface, which has one function, `Close()`.
+* one data type which implements the `InitBlock` interface, which has one function, `Close()`. (In OO parlance, `InitBlock` is a singleton class.)
 
 Then, when each Alya instance starts up, the application developer will need to call `RegisterInitializer()` and pass it one instance of a variable which is of a type which implements the `Initializer` interface. Alya will call the `Init()` function of the `Initializer` object at the time, instantiate an instance of type `InitBlock`, and pass that `InitBlock` instance to every invocation of `DoSlowQuery()` and `DoBatchJob()`.
 
@@ -407,6 +407,15 @@ type BatchJob_t struct {
     input    structure
 }
 
+//
+// The initblocks data structure will be updated by concurrent threads, if the job manager
+// function is executed in multiple concurrent threads in a single Alya process. It is possible that
+// the other three data structures below too may be updated concurrently. Concurrency management
+// measures must be implemented.
+//
+// In the keys to the four hashmaps, "app" is a string, and "app+op" is a concatenation of the "app"
+// string and the "op" string.
+//
 global var initblocks              map[app]InitBlock
 global var initfuncs               map[app]Initializer
 global var slowqueryprocessorfuncs map[app+op]SlowQueryProcessor
