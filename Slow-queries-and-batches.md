@@ -353,7 +353,7 @@ The function will return
 
 The `SlowQuery.RegisterProcessor()` and `Batch.RegisterProcessor()` functions allow the business application to register their processor functions at startup time. If there are five kinds of batches and three kinds of slow queries in a business application, then five calls will be made to `Batch.RegisterProcessor()` and three to `SlowQuery.RegisterProcessor()` at startup, in each program running these asynchronous threads. This means that there must be eight different `types` defined in the code which implement the `SlowQueryProcessor` or `BatchProcessor` interface.
 
-# The initializer functions
+## The initializer functions
 
 The need for initialization becomes clear once the processor functions are understood. A processor function is called by Alya once per row in a batch. Therefore, if a batch has 100,000 rows, the processor function is called 100,000 times. Typically, each invocation will require opening database connections, *etc*, which are magic incantations known to only the application designer, not to Alya. If these connection-open and connection-close operations are all done inside the processing function, it will slow down the processing. And since Alya's batch processing layer is completely agnostic to the business application, Alya cannot open database connections and hand over the open handles to the processing function. Hence, the developer who writes the processing function will need to write initialization functions too, and register them with Alya. Alya will call these functions once per `app`.
 
@@ -370,7 +370,7 @@ call the initblock-close function for the app
 This approach allows the init function to open database connections, initialize logging handles, load caches, *etc*, once, at the start of the chunk, and then pass those handles and resources to every row's processing. The resources are released by calling the initblock-close function.
 
 For each `app` which has batch processing or slow queries, the application developer will need to write:
-* one data type which implements the `Initializer` interface, which has one function which creates and returns an `InitBlock`.
+* one data type which implements the `Initializer` interface, which has one function which creates and returns an `InitBlock`. (In OO parlance, `Initializer` is a static class which just has one method, `Init()`, which is a constructor for an `InitBlock` instance.)
 * one data type which implements the `InitBlock` interface, which has one function, `Close()`.
 
 Then, when each Alya instance starts up, the application developer will need to call `RegisterInitializer()` and pass it one instance of a variable which is of a type which implements the `Initializer` interface. Alya will call the `Init()` function of the `Initializer` object at the time, instantiate an instance of type `InitBlock`, and pass that `InitBlock` instance to every invocation of `DoSlowQuery()` and `DoBatchJob()`.
@@ -406,14 +406,15 @@ type BatchJob_t struct {
     line     integer
     input    structure
 }
-global var initobjects             map[string]any
-global var initfuncs               map[app]AppInitProcessor
+
+global var initblocks              map[app]InitBlock
+global var initfuncs               map[app]Initializer
 global var slowqueryprocessorfuncs map[app+op]SlowQueryProcessor
 global var batchprocessorfuncs     map[app+op]BatchProcessor
 
 func JobManager()
     var blockofrowsrows []BatchJob_t
-    var batchlist       []string
+    var batchlist       map[string]{}      // implements a set of strings
 
     while forever do
         blockofrows = []
@@ -449,11 +450,11 @@ func JobManager()
             //
             // get the initobject for this app ready
             //
-            if initobjects[thisrow.app] == nil then
-                initobjects[thisrow.app] = (initfuncs[thisrow.app]).init()
+            if initblocks[thisrow.app] == nil then
+                initblocks[thisrow.app] = (initfuncs[thisrow.app]).init()
                 if there is an error then
-                    initobjects[thisrow.app] = nil
-                    for i in blockofrows blockofrows[i].app == thisrow.app do
+                    initblocks[thisrow.app] = nil
+                    for i in blockofrows where blockofrows[i].app == thisrow.app do
                         blockofrows[i].line = -1
                         UPDATE batchrows record for this entry set status to "queued"
                     endfor
@@ -467,7 +468,7 @@ func JobManager()
                 //
                 processorfunc = slowqueryprocessorfuncs[thisrow.app+thisrow.op]
                 status, result, messages, outputfiles, err =
-                            processorfunc.DoSlowQuery(initobjects[thisrow.app],
+                            processorfunc.DoSlowQuery(initblocks[thisrow.app],
                                                       thisrow.context, thisrow.input)
                 if err != nil then
                     log the event with CRITICAL priority
@@ -489,7 +490,7 @@ func JobManager()
                 // process the row with this processorfunc
                 //
                 status, result, messages, blobrows, err =
-                            processorfunc.DoBatchJob(initobjects[thisrow.app],
+                            processorfunc.DoBatchJob(initblocks[thisrow.app],
                                                      thisrow.context, thisrow.line, thisrow.input)
                 if err != nil then
                     log the event with CRITICAL priority
@@ -500,7 +501,7 @@ func JobManager()
                 else
                     UPDATE the record in batchrows with status, result, messages, blobrows, doneat
                     log the row with INFO priority including app, op, batchID, line, status
-                    append thisrow.batch to batchlist
+                    add thisrow.batch to the set called batchlist
                 endif
             endif
         endfor each thisrow
@@ -558,7 +559,7 @@ func JobManager()
             update the status in the REDIS record for this batch with expiry time 100x of usual cache duration
         endfor each onebatch in batchlist[]
 
-        for each initobj in values_of(initobjects[]) do
+        for each initobj in values_of(initblocks[]) do
             initobj.close()
         done
         initobjects = []    // initialise to an empty map
