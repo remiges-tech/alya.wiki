@@ -319,12 +319,12 @@ The response will have `err` set to `nil` if all goes well, else will have some 
 
 ``` golang
 type SlowQueryProcessor interface {
-    func DoSlowQuery(initblock any, context JSONstr, input JSONstr)
+    func DoSlowQuery(InitBlock any, context JSONstr, input JSONstr)
             (status BatchStatus_t, result JSONstr, messages []ErrorMessage,
              outputFiles map[string]string, err error)
 }
 type BatchProcessor interface {
-    func DoBatchJob(initblock any, context JSONstr, line int, input JSONstr)
+    func DoBatchJob(InitBlock any, context JSONstr, line int, input JSONstr)
             (status BatchStatus_t, result JSONstr, messages []ErrorMessage,
              blobRows map[string]string, err error)
 }
@@ -352,6 +352,44 @@ The function will return
 * `err`: will be `nil` in typical cases when there were no system errors, and will carry an error if the call could not complete correctly. NOTE that the errors reported by this parameter are not at all related to the errors reported by `messages`. If `err` is not `nil`, it must be assumed that `resultJSON` and `messages` both may be half-complete, or undefined, or useless. They must not be processed at all.
 
 The `SlowQuery.RegisterProcessor()` and `Batch.RegisterProcessor()` functions allow the business application to register their processor functions at startup time. If there are five kinds of batches and three kinds of slow queries in a business application, then five calls will be made to `Batch.RegisterProcessor()` and three to `SlowQuery.RegisterProcessor()` at startup, in each program running these asynchronous threads. This means that there must be eight different `types` defined in the code which implement the `SlowQueryProcessor` or `BatchProcessor` interface.
+
+# The initializer functions
+
+The need for initialization becomes clear once the processor functions are understood. A processor function is called by Alya once per row in a batch. Therefore, if a batch has 100,000 rows, the processor function is called 100,000 times. Typically, each invocation will require opening database connections, *etc*, which are magic incantations known to only the application designer, not to Alya. If these connection-open and connection-close operations are all done inside the processing function, it will slow down the processing. And since Alya's batch processing layer is completely agnostic to the business application, Alya cannot open database connections and hand over the open handles to the processing function. Hence, the developer who writes the processing function will need to write initialization functions too, and register them with Alya. Alya will call these functions once per `app`.
+
+If there are 100,000 rows in a batch, and chunks are being carved out of the batch of 100 rows each, then Alya will do the following:
+```
+create the chunk of 100 rows
+extract the app from these rows
+call the init function for the app, create an initblock for the app
+for each row in the chunk do
+    call the processing function with the row and the initblock as parameters
+endfor
+call the initblock-close function for the app
+```
+This approach allows the init function to open database connections, initialize logging handles, load caches, *etc*, once, at the start of the chunk, and then pass those handles and resources to every row's processing. The resources are released by calling the initblock-close function.
+
+For each `app` which has batch processing or slow queries, the application developer will need to write:
+* one data type which implements the `Initializer` interface, which has one function which creates and returns an `InitBlock`.
+* one data type which implements the `InitBlock` interface, which has one function, `Close()`.
+
+Then, when each Alya instance starts up, the application developer will need to call `RegisterInitializer()` and pass it one instance of a variable which is of a type which implements the `Initializer` interface. Alya will call the `Init()` function of the `Initializer` object at the time, instantiate an instance of type `InitBlock`, and pass that `InitBlock` instance to every invocation of `DoSlowQuery()` and `DoBatchJob()`.
+
+``` golang
+type Initializer interface {
+    func Init(app string) (InitBlock, error)
+}
+type InitBlock interface {
+    func Close(Initblock) (error)
+}
+func RegisterInitializer(app string, initializer Initializer) (err error)
+
+```
+
+**Note**:
+
+* there is only one `InitBlock` per app, and is used by both slow queries and batches of that app
+* the `InitBlock` data structure will potentially be accessed by concurrent threads, if an Alya instance implements multiple threads to process rows of batches. If this happens, any updates to the shared data structure must manage concurrency, and this concurrency management is the responsibility of the application code (the processor functions). Typically, it is envisaged that once created, an `InitBlock` data structure will only be read, not updated, by the processing functions.
 
 # The job manager function
 
