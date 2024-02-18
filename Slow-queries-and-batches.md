@@ -220,7 +220,7 @@ func (B Batch) Submit(app, op string, context JSONstr, batchinput []BatchInput_t
 where
 * `app`, `op`, and `context` are the same as for `SlowQuery.Submit()`
 * `batchinput` contains all the data for all the rows of the batch. This array must have at least one entry, and at most the number specified in the global config `ALYA_BATCHROWMAX`. (Typically, this value will exceed 100,000.) All the `lineno` values must be greater than `0`. It is acceptable if `batchinput` has only one element.
-* `waitabit` will, if `true`, prevent the batch from being picked up immediately and processed. This flag can be switched off later by a `WaitOff()` call or by an `Append()` call with `waitabit` set to `false`. Or else, it may be `false` in this call itself, if the caller knows that this is not the first round of a multi-round batch submission.
+* `waitabit` will, if `true`, prevent the batch from being picked up immediately and processed once this call returns. This flag can be switched off later by a `WaitOff()` call or by an `Append()` call with `waitabit` set to `false`. Or else, it may be `false` in this call itself, if the caller knows that this is not the first round of a multi-round batch submission. If the caller knows that more rounds of batch records are to be submitted, then this parameter **must** be set to `true`, else the subsequent calls to `Batch.Append()` will fail.
 
 **Processing**
 
