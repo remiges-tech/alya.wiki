@@ -214,24 +214,76 @@ type BatchInput_t struct {
     lineno int
     input JSONstr
 }
-func (B Batch) Submit(app, op string, context JSONstr, batchinput []BatchInput_t)
+func (B Batch) Submit(app, op string, context JSONstr, batchinput []BatchInput_t, waitabit bool)
         (batchID string, err error)
 ```
 where
 * `app`, `op`, and `context` are the same as for `SlowQuery.Submit()`
 * `batchinput` contains all the data for all the rows of the batch. This array must have at least one entry, and at most the number specified in the global config `ALYA_BATCHROWMAX`. (Typically, this value will exceed 100,000.) All the `lineno` values must be greater than `0`. It is acceptable if `batchinput` has only one element.
+* `waitabit` will, if `true`, prevent the batch from being picked up immediately and processed. This flag can be switched off later by a `WaitOff()` call or by an `Append()` call with `waitabit` set to `false`. Or else, it may be `false` in this call itself, if the caller knows that this is not the first round of a multi-round batch submission.
 
 **Processing**
 
 This function will generate a unique batch ID, write a record in `batches` and many records in `batchrows`. The rows in `batchrows` will carry `line` and `input` from the corresponding elements of `batchinput`.
 
+The status of the `batches` record will be set to `wait` if `waitabit` is `true`, and to `queued` if it was `false`.
+
 **Response**
 
 The response will include the batch ID if `err` is `nil`.
 
+## `Alya.Batch.Append()`
+
+This function is used by the application code as a follow-up to `Alya.Batch.Submit()` for long batches where the setting up the batch in multiple rounds is easier.
+
+``` golang
+type BatchInput_t struct {
+    lineno int
+    input JSONstr
+}
+func (B Batch) Submit(batchID string, batchinput []BatchInput_t, waitabit bool)
+        (batchID string, nrows int, err error)
+```
+where
+* `batchID` is a string specifying the batch ID to append these rows to
+* `batchinput` contains all the data for all the rows of the batch. This array must have at least one entry, and at most the number specified in the global config `ALYA_BATCHROWMAX`. (Typically, this value will exceed 100,000.) All the `lineno` values must be greater than `0`. It is acceptable if `batchinput` has only one element.
+* `waitabit`, if `true` tells the service that the batch is not yet fully submitted, or for some reason is to be held back till further notice. If it is `false`, it indicates that this `Append()` is the last round and the batch has now been completely uploaded and may be processed immediately.
+
+**Processing**
+
+This function will check whether a batch record exists in the `batches` table with the ID given. If yes, the status of the batch must be `wait`; all other status will generate an error. The function will then write many records in `batchrows`. The rows in `batchrows` will carry `line` and `input` from the corresponding elements of the `batchinput` array.
+
+Once this is done, the status of the `batches` record will be changed from `wait` to `queued` if `waitabit` is `false`. If not, the status will be left unchanged.
+
+**Response**
+
+The response will include the batch ID and total count of rows in `batchrows`, if `err` is `nil`.
+
+## `Alya.Batch.WaitOff()`
+
+This call sets the status of a batch from `wait` to `queued`.
+
+``` golang
+func (B Batch) WaitOff(batchID string) (batchID string, nrows int, err error)
+```
+
+**Request**
+
+The input is self-evident.
+
+**Processing**
+
+The function will do a SELECT FOR UPDATE to lock the row in `batches`, then check if the status of that row is `wait`, and if it is, will change the status to `queued` and then commit the transaction. It will trigger an error if the batch record does not exist or if it has any status other than `wait` or `queued`.
+
+If the status of the row is already `queued`, the call will just return success.
+
+**Response**
+
+The batch ID and the total number of rows in `batchrows` against this batch will be returned, if `err` is `nil`.
+
 ## `Alya.Batch.Done()`
 
-This function will be used by the application code to poll the batch processing framework and check if a specific batch is complete or not.
+This function will be used by the application code to poll the batch processing framework and check if a specific batch is complete or not. Calling this function does not change any state of any processing or data, other than the occasional insertion of a cache entry.
 
 ``` golang
 type BatchOutput_t struct {
@@ -263,7 +315,7 @@ where the substring after `BATCHSTATUS` is the batch ID. If the key is present, 
 
     The `outputFiles` parameter returned will be a straight lift from `batches.outputfiles`. It will be assumed that the application code will have access to the system object store and can extract the blobs from there using the object IDs.
 
-* If `batches.status` is `queued` or `inprog` then `status` will return `BatchTryLater`.
+* If `batches.status` is `wait`, `queued` or `inprog` then `status` will return `BatchTryLater`.
 
 NOTE: if `batches.status` is `success`, `failed` or `aborted` and no REDIS record was found for this batch, then the new REDIS record inserted will have an expiry time 100x of the number of seconds specified in the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`.
 
