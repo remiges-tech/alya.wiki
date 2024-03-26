@@ -413,7 +413,7 @@ If there are 100,000 rows in a batch, and chunks are being carved out of the bat
 ```
 create the chunk of 100 rows
 extract the app from these rows
-call the init function for the app, create an initblock for the app
+call the init function for the app, create an InitBlock for the app
 for each row in the chunk do
     call the processing function with the row and the initblock as parameters
 endfor
@@ -423,16 +423,23 @@ This approach allows the init function to open database connections, initialize 
 
 For each `app` which has batch processing or slow queries, the application developer will need to write:
 * one data type which implements the `Initializer` interface, which has one function which creates and returns an `InitBlock`. (In OO parlance, `Initializer` is a static class which just has one method, `Init()`, which is a constructor for an `InitBlock` instance.)
-* one data type which implements the `InitBlock` interface, which has one function, `Close()`. (In OO parlance, `InitBlock` is a singleton class.)
+* one data type which implements the `InitBlock` interface, which has two methods, `HealthCheck()` and `Close()`. (In OO parlance, `InitBlock` is a singleton class.)
 
 Then, when each Alya instance starts up, the application developer will need to call `RegisterInitializer()` and pass it one instance of a variable which is of a type which implements the `Initializer` interface. Alya will call the `Init()` function of the `Initializer` object at the time, instantiate an instance of type `InitBlock`, and pass that `InitBlock` instance to every invocation of `DoSlowQuery()` and `DoBatchJob()`.
+
+`func HealthCheck()`
+
+`func Close()`
+
+TO BE DETAILED OUT.
 
 ``` golang
 type Initializer interface {
     func Init(app string) (InitBlock, error)
 }
 type InitBlock interface {
-    func Close(Initblock) (error)
+    func HealthCheck() (bool, error)
+    func Close() (error)
 }
 func RegisterInitializer(app string, initializer Initializer) (err error)
 
@@ -442,6 +449,7 @@ func RegisterInitializer(app string, initializer Initializer) (err error)
 
 * there is only one `InitBlock` per app, and is used by both slow queries and batches of that app
 * the `InitBlock` data structure will potentially be accessed by concurrent threads, if an Alya instance implements multiple threads to process rows of batches. If this happens, any updates to the shared data structure must manage concurrency, and this concurrency management is the responsibility of the application code (the processor functions). Typically, it is envisaged that once created, an `InitBlock` data structure will only be read, not updated, by the processing functions.
+func Close(Initblock) (error)
 
 # The job manager function
 
@@ -611,7 +619,7 @@ func JobManager()
                 append the blobrows strings to the appropriate files
             endfor
             for each logical file thus created do
-                move the tmp file to an object in the object store
+                move the tmp file to an object in the object storefunc Close(Initblock) (error)
             endfor
             update the "outputfiles" field in the batches record with a JSON block containing the list of object IDs
             update the "nsuccess", "nfailed", "naborted" counts in the batches record for onebatch
@@ -625,7 +633,7 @@ func JobManager()
         done
         initobjects = []    // initialise to an empty map
         blockofrows = []
-        batchlist   = []
+        batchlist   = []func Close(Initblock) (error)
 
         if there were no records processed in the last iteration
             sleep for a random number of seconds
