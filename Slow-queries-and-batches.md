@@ -142,6 +142,7 @@ This function is used by the application code to check if a slow query is comple
 type BatchStatus_t int
 const(
     BatchTryLater BatchStatus_t = iota
+    BatchWait
     BatchQueued
     BatchInProgress
     BatchSuccess
@@ -365,6 +366,37 @@ The return parameters are
   * `outputFiles` will specify a set of zero or more blobs
   * `nsuccess`, `nfailed` and `naborted` will carry counts of how many records of each status are there in the result set. `naborted` will have value `0` unless the overall `status` is `BatchAborted`.
 * `err` will indicate the presence of any critical system error which prevented the function call from completing cleanly, or basic input error like invalid batch ID.
+
+## `Alya.Batch.List()`
+
+List all the batches currently being processed or processed in the past against a specific `app`.
+
+``` golang
+type Batch_t struct {
+    id, app, op, inputfile    string
+    status                    BatchStatus_t
+    reqat, doneat             time.Time
+    outputfiles               map[string]string
+    nrows, nsuccess, nfailed, naborted   int
+}
+func (B Batch) List(app, op string, age int)
+        (batchlist []Batch_t, err error)
+```
+
+**Request**
+
+The function will take the following input parameters:
+* `app`: mandatory, string, specifying the app for which the batches will be returned
+* `op`: optional, string, will return only those batches whose `op` matches the value
+* `age`: mandatory, integer, must be greater than 0. This gives the age of the records to return, checking backward in time from the current time. A value of `7` here will return the records whose `reqat` timestamp is less than seven days old.
+
+**Processing**
+
+The call will pull out details from the `batches` table for all matching records whose `type` is `B`, and values for `nrows` from the `batchrows` table, and return in an array. Note that the response may be quite a large array if the tables have not been purged of old records.
+
+**Response**
+
+The response will have a non-`nil` value for `err` if there was some system error like a database access error. Else, the array `batchlist` will have zero or more entries.
 
 ## `Alya.Batch.Abort()`
 
