@@ -218,14 +218,14 @@ If there was any systems failure or if the request ID was invalid, then `err` wi
 List all the slow queries currently being processed or processed in the past against a specific `app`.
 
 ``` golang
-type SlowQuery_t struct {
+type SlowQueryDetails_t struct {
     id, app, op, inputfile    string
     status                    BatchStatus_t
     reqat, doneat             time.Time
     outputfiles               map[string]string
 }
 func (S SlowQuery) List(app, op string, age int)
-        (sqlist []SlowQuery_t, err error)
+        (sqlist []SlowQueryDetails_t, err error)
 ```
 
 **Request**
@@ -372,7 +372,7 @@ The return parameters are
 List all the batches currently being processed or processed in the past against a specific `app`.
 
 ``` golang
-type Batch_t struct {
+type BatchDetails_t struct {
     id, app, op, inputfile    string
     status                    BatchStatus_t
     reqat, doneat             time.Time
@@ -380,7 +380,7 @@ type Batch_t struct {
     nrows, nsuccess, nfailed, naborted   int
 }
 func (B Batch) List(app, op string, age int)
-        (batchlist []Batch_t, err error)
+        (batchlist []BatchDetails_t, err error)
 ```
 
 **Request**
@@ -436,6 +436,8 @@ set the REDIS batch status record for this batch to "aborted" with an expiry tim
 
 The response will have `err` set to `nil` if all goes well, else will have some non-`nil` value otherwise. One cannot abort a completed batch, *i.e.* a batch where `doneat` has been set.
 
+# Callback functions
+
 ## The `RegisterProcessor()` functions
 
 ``` golang
@@ -443,11 +445,13 @@ type SlowQueryProcessor interface {
     func DoSlowQuery(InitBlock any, context JSONstr, input JSONstr)
             (status BatchStatus_t, result JSONstr, messages []ErrorMessage,
              outputFiles map[string]string, err error)
+    func MarkDone(InitBlock any, context JSONstr, sq SlowQueryDetails_t) (err error)
 }
 type BatchProcessor interface {
     func DoBatchJob(InitBlock any, context JSONstr, line int, input JSONstr)
             (status BatchStatus_t, result JSONstr, messages []ErrorMessage,
              blobRows map[string]string, err error)
+    func MarkDone(InitBlock any, context JSONstr, batch BatchDetails_t) (err error)
 }
 func (s SlowQuery) RegisterProcessor(app string, op string, p SlowQueryProcessor)
             (err error)
@@ -473,6 +477,14 @@ The function will return
 * `err`: will be `nil` in typical cases when there were no system errors, and will carry an error if the call could not complete correctly. NOTE that the errors reported by this parameter are not at all related to the errors reported by `messages`. If `err` is not `nil`, it must be assumed that `resultJSON` and `messages` both may be half-complete, or undefined, or useless. They must not be processed at all.
 
 The `SlowQuery.RegisterProcessor()` and `Batch.RegisterProcessor()` functions allow the business application to register their processor functions at startup time. If there are five kinds of batches and three kinds of slow queries in a business application, then five calls will be made to `Batch.RegisterProcessor()` and three to `SlowQuery.RegisterProcessor()` at startup, in each program running these asynchronous threads. This means that there must be eight different `types` defined in the code which implement the `SlowQueryProcessor` or `BatchProcessor` interface.
+
+## The MarkDone functions
+
+These callback functions will be called by the job manager whenever a slow query or a batch completes. There will be one callback function registered for each `(app, op)` tuple.
+
+Any type which implements the `SlowQueryProcessor` or `BatchProcessor` interface must provide a method called `MarkDone()`. For a slow query, its `MarkDone()` callback will be called when the slow query completes.
+
+What this function will do is decided by the business application developer. The function may make entries in databases, send out alerts, push out output files to remote locations, *etc*. It is possible for a business application to design its batch processing such that it does not call `SlowQuery.Done()` or `Batch.Done()` at all, and instead, just depends on the `Markdone()` callback functions to handle the post-processing steps. It may also choose to use both the `Done()` polling and the `MarkDone()` callbacks, in any combination necessary.
 
 ## The initializer functions
 
@@ -501,6 +513,7 @@ Then, when each Alya instance starts up, the application developer will need to 
 `func Close()`
 
 TO BE DETAILED OUT.
+
 
 ``` golang
 type Initializer interface {
