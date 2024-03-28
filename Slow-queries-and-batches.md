@@ -39,6 +39,7 @@ This table will contain
 * `id`: mandatory, a unique ID of the request or batch. Typically, this will be a UUID which the WSC will generate and insert
 * `app`: mandatory, one-word string following the syntax rules of PL identifiers, all lower-case, identifying the application which this request belongs to. This allows the batch processing framework to be a shared service serving multiple applications.
 * `op`: mandatory, string, which names one of the different processing functions which are registered with this framework. (A processing function may be registered with the framework by a call to `Alya.SlowQ.RegisterProcessor()` by the application code.) If the application has three types of slow queries, then this field will have one of their three names. `op` means `operation`, and identifies which operation this request is asking to be performed. These operation names will be single-word, all-lower-case, corresponding to the syntax rules of identifiers in modern PL.
+* `type`: mandatory, single character, `Q` for slow query, `B` for batch.
 * `context`: mandatory, a JSON block containing the user identity information and other context information if any. May be empty block.
 * `inputfile`: optional, string, filename. May be any string, Alya does not process this data. It is useful to store the name of a physical file or any other string to identify a physical file, email, or data block submitted to the application from some external source to trigger this batch. Note that this is expected to hold something of a few dozen or a few hundred bytes, like a file *name*, not a few megabytes like the contents of a datafile. Example: `"SIP-EOD-2024nov23_2330"`
 * `status`: mandatory, enum, may have one of the six values `wait`, `queued`, `inprog`, `success`, `failed` or `aborted`. Initially, a new record will have the value `wait` or `queued`. When a processing function picks up one of the rows in `batchrows` corresponding to this batch, the status will change to `inprog`. The value will be changed to `success` after all the rows have been completed and there are zero errors, and will be set to `failed` after all the rows have been completed and one or more rows have `status == failed`. It will have the status `aborted` if the batch was aborted.
@@ -63,7 +64,7 @@ where, in the above example, two output files are generated at the end of the ba
 This table will contain
 * `rowid`: mandatory, integer, internally generated unique auto-incrementing
 * `batch`: mandatory, string, the ID from the `batches` table
-* `line`: mandatory, integer, giving the line number of this row from an input batchfile, in case a batchfile was used to fire the batch. In the case of single slow queries, this value will be `0`.
+* `line`: mandatory, integer, giving the line number of this row from an input batchfile, in case a batchfile was used to fire the batch. In the case of slow queries, this value will be `0`.
 * `input`: mandatory, a JSON block containing the input parameters passed by the client to the WSC. May be an empty JSON block.
 * `status`: mandatory, enum, may have one of the five values `queued`, `inprog`, `success`, `failed` or `aborted`. Initially, a new record will have the value `queued`. When a processing function picks up the request, the status will change to `inprog`. And so on.
 * `reqat`: mandatory, timestamp specifying the time at which the WSC enqueues this request and inserts this record in this table
@@ -124,7 +125,7 @@ Note that the caller can submit a big input file for processing to the slow quer
 
 **Processing**
 
-This function will generate a unique request ID, write a record in `batches` and a record in `batchrows`.
+This function will generate a unique request ID, write a record in `batches` with `type` set to `Q`, and a record in `batchrows`.
 
 **Response**
 
@@ -141,6 +142,8 @@ This function is used by the application code to check if a slow query is comple
 type BatchStatus_t int
 const(
     BatchTryLater BatchStatus_t = iota
+    BatchQueued
+    BatchInProgress
     BatchSuccess
     BatchFailed
     BatchAborted
@@ -159,7 +162,7 @@ The function will check REDIS to see if there is any entry with a key which look
 ```
 ALYA_BATCHSTATUS_e7a6f2b0-ba91-11ee-a1e9-1ff5fe17fe87
 ```
-where the substring after `BATCHSTATUS` is the request ID of the slow query. If such a key exists, then the value will be any of the five values used in the `status` column of `batches`. If such a key exists, the code will decide its action based on this value. Else it will look up the record in `batches` to see if `status` is `success`, `failed` or `aborted`. If it is `success` or `failure`, it will return the data from the corresponding `batchrows` table in the format specified and set `status` to `BatchSuccess` or `BatchFailed` as the case may be. In the case of an aborted batch, there will be no useful data in `batchrows`, therefore no data will be retrieved from that table and returned; `status` will be set to `BatchAborted`. Else if the value is not any of these three, the function will return `status` as `BatchTryLater`, and will insert a record into REDIS with the key in the format given, the value as the status as extracted from the database, and an expiry time of duration configurable *via* the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`. This figure will be an integer number of seconds, typically of the order of 15-60.
+where the substring after `BATCHSTATUS` is the request ID of the slow query. If such a key exists, then the value will be any of the five values used in the `status` column of `batches`. If such a key exists, the code will decide its action based on this value. Else it will look up the record in `batches` to see if `type` is `Q` and then see if `status` is `success`, `failed` or `aborted`. If it is `success` or `failed`, it will return the data from the corresponding `batchrows` table in the format specified and set `status` to `BatchSuccess` or `BatchFailed` as the case may be. In the case of an aborted batch, there will be no useful data in `batchrows`, therefore no data will be retrieved from that table and returned; `status` will be set to `BatchAborted`. Else if the value is not any of these three, the function will return `status` as `BatchTryLater`, and will insert a record into REDIS with the key in the format given, the value as the status as extracted from the database, and an expiry time of duration configurable *via* the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`. This figure will be an integer number of seconds, typically of the order of 15-60.
 
 NOTE: if `batches.status` is `success`, `failed` or `aborted` and no REDIS record was found for this batch, then the new REDIS record inserted will have an expiry time 100x of the number of seconds specified in the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`.
 
@@ -201,7 +204,7 @@ The input parameter is self evident.
 
 **Processing**
 
-The function will update the record for this slow query in `batches` and `batchrows` and set the `status` to `aborted`, provided that the status of the job in `batches` is not `aborted`, `success` or `failed`. The function will start by doing a BEGIN TRANSACTION, then SELECT FOR UPDATE across both tables for all records which have the request ID. Then it will inspect the `status` and `doneat` fields of the records and update them if needed; the `status` will be set to `aborted` and `doneat` to current timestamp.
+The function will check that the `batches` record for this ID has `type` set to `Q`, then will update the record for this slow query in `batches` and `batchrows` and set the `status` to `aborted`, provided that the status of the job in `batches` is not `aborted`, `success` or `failed`. The function will start by doing a BEGIN TRANSACTION, then SELECT FOR UPDATE across both tables for all records which have the request ID. Then it will inspect the `status` and `doneat` fields of the records and update them if needed; the `status` will be set to `aborted` and `doneat` to current timestamp.
 
 Set the REDIS batch status record for this batch to `aborted` if the records in the database have been updated now. The REDIS record expiry time should be 100x of the number of seconds specified in the global config parameter `ALYA_BATCHSTATUS_CACHEDUR_SEC`.
 
@@ -214,19 +217,30 @@ If there was any systems failure or if the request ID was invalid, then `err` wi
 List all the slow queries currently being processed or processed in the past against a specific `app`.
 
 ``` golang
-func (S SlowQuery) List(app, op string)
+type SlowQuery_t struct {
+    id, app, op, inputfile    string
+    status                    BatchStatus_t
+    reqat, doneat             time.Time
+    outputfiles               map[string]string
+}
+func (S SlowQuery) List(app, op string, age int)
         (sqlist []SlowQuery_t, err error)
 ```
 
 **Request**
 
-
+The function will take the following input parameters:
+* `app`: mandatory, string, specifying the app for which the slow queries will be returned
+* `op`: optional, string, will return only those slow queries whose `op` matches the value
+* `age`: mandatory, integer, must be greater than 0. This gives the age of the records to return, checking backward in time from the current time. A value of `7` here will return the records whose `reqat` timestamp is less than seven days old.
 
 **Processing**
 
-
+The call will pull out details from the `batches` table for all matching records whose `type` is `Q`, and return in an array. Note that the response may be quite a large array if the tables have not been purged of old records.
 
 **Response**
+
+The response will have a non-`nil` value for `err` if there was some system error like a database access error. Else, the array `sqlist` will have zero or more entries.
 
 ## `Alya.Batch.Submit()`
 
