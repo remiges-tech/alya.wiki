@@ -500,7 +500,7 @@ for each row in the chunk do
 endfor
 call the initblock-close function for the app
 ```
-This approach allows the init function to open database connections, initialize logging handles, load caches, *etc*, once, at the start of the chunk, and then pass those handles and resources to every row's processing. The resources are released by calling the initblock-close function.
+This approach allows the init function to open database connections, initialize logging handles, load caches, *etc*, once, at the start of the chunk, and then pass those handles and resources to every row's processing function. The resources are released by calling the initblock-close function.
 
 For each `app` which has batch processing or slow queries, the application developer will need to write:
 * one data type which implements the `Initializer` interface, which has one function which creates and returns an `InitBlock`. (In OO parlance, `Initializer` is a static class which just has one method, `Init()`, which is a constructor for an `InitBlock` instance.)
@@ -516,22 +516,23 @@ TO BE DETAILED OUT.
 
 
 ``` golang
-type Initializer interface {
-    func Init(app string) (InitBlock, error)
+type BatchInitializer interface {
+    func Init(app string) (BatchInitBlock, error)
 }
-type InitBlock interface {
-    func HealthCheck() (bool, error)
+type BatchInitBlock interface {
+    func IsAlive() (bool, error)
     func Close() (error)
 }
-func RegisterInitializer(app string, initializer Initializer) (err error)
+func RegisterInitializer(app string, initializer BatchInitializer) (err error)
 
 ```
 
 **Note**:
 
-* there is only one `InitBlock` per app, and is used by both slow queries and batches of that app
-* the `InitBlock` data structure will potentially be accessed by concurrent threads, if an Alya instance implements multiple threads to process rows of batches. If this happens, any updates to the shared data structure must manage concurrency, and this concurrency management is the responsibility of the application code (the processor functions). Typically, it is envisaged that once created, an `InitBlock` data structure will only be read, not updated, by the processing functions.
-func Close(Initblock) (error)
+* there is only one `BatchInitBlock` per app, and is used by both slow queries and batches of that app
+* the `BatchInitBlock` data structure will potentially be accessed by concurrent threads, if an Alya instance implements multiple threads to process rows of batches. If this happens, any updates to the shared data structure must manage concurrency, and this concurrency management is the responsibility of the application code (the processor functions). Typically, it is envisaged that once created, a `BatchInitBlock` data structure will only be read, not updated, by the processing functions.
+* the `BatchInitBlock` object will have an `IsAlive()` method, which will inspect if all the handles and other references in that `BatchInitBlock` object are still valid. For instance, if database handles were stored there, are the DB handles still valid or have they timed out? This function will be called by the job manager when an old `BatchInitBlock` object is to be used again after a possibly long gap. The method must return just a `true` indicating it is alive and healthy, or `false` indicating that this object needs to be a closed and a new one allocated and initialised. If the application developer is in doubt about how to write this `IsAlive()` method, she must just write a function to return `(false, nil)`.
+* the `BatchClose()` function will close an open `BatchInitBlock()`. Typically, the "close" operation means that database handles will be closed, other resources will be released, *etc*. If absolutely nothing needs to be done to "close" an init-block, this method could be an empty function just returning `nil` for the error.
 
 # The job manager function
 
@@ -610,6 +611,19 @@ func JobManager()
                         UPDATE batchrows record for this entry set status to "queued"
                     endfor
                     continue
+                endif
+            else
+                if (initblocks[thisrow.app]).IsValid() == false then
+                    (initblocks[thisrow.app]).Close()
+                    initblocks[thisrow.app] = (initfuncs[thisrow.app]).init()
+                    if there is an error then
+                        initblocks[thisrow.app] = nil
+                        for i in blockofrows where blockofrows[i].app == thisrow.app do
+                            blockofrows[i].line = -1
+                            UPDATE batchrows record for this entry set status to "queued"
+                        endfor
+                        continue
+                    endif
                 endif
             endif
 
@@ -710,15 +724,18 @@ func JobManager()
             update the status in the REDIS record for this batch with expiry time 100x of usual cache duration
         endfor each onebatch in batchlist[]
 
-        for each initobj in values_of(initblocks[]) do
-            initobj.close()
-        done
-        initobjects = []    // initialise to an empty map
+        // for each initobj in values_of(initblocks[]) do
+        //    initobj.close()
+        // done
+        //   We don't close the initblock here -- we keep it alive, and we
+        //   test its health with an IsAlive() at the start of the next round
+        //
+        // initblocks = []    // initialise to an empty map
         blockofrows = []
-        batchlist   = []func Close(Initblock) (error)
+        batchlist   = []
 
         if there were no records processed in the last iteration
-            sleep for a random number of seconds
+            sleep for a random number of seconds, random value between X and Y secs
         endif
     endwhileforever
 end func
