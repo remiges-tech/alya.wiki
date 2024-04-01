@@ -38,7 +38,7 @@ In case it was not clear till now, note that these database tables will be in a 
 This table will contain
 * `id`: mandatory, a unique ID of the request or batch. Typically, this will be a UUID which the WSC will generate and insert
 * `app`: mandatory, one-word string following the syntax rules of PL identifiers, all lower-case, identifying the application which this request belongs to. This allows the batch processing framework to be a shared service serving multiple applications.
-* `op`: mandatory, string, which names one of the different processing functions which are registered with this framework. (A processing function may be registered with the framework by a call to `Alya.SlowQ.RegisterProcessor()` by the application code.) If the application has three types of slow queries, then this field will have one of their three names. `op` means `operation`, and identifies which operation this request is asking to be performed. These operation names will be single-word, all-lower-case, corresponding to the syntax rules of identifiers in modern PL.
+* `op`: mandatory, string, which names one of the different processing functions which are registered with this framework. (A processing function may be registered with the framework by a call to `Alya.SlowQuery.RegisterProcessor()` or `Alya.Batch.RegisterProcessor()` by the application code.) If the application has three types of slow queries, then this field will have one of their three names. `op` means `operation`, and identifies which operation this request is asking to be performed. These operation names will be single-word, all-lower-case, corresponding to the syntax rules of identifiers in modern PL.
 * `type`: mandatory, single character, `Q` for slow query, `B` for batch.
 * `context`: mandatory, a JSON block containing the user identity information and other context information if any. May be empty block.
 * `inputfile`: optional, string, filename. May be any string, Alya does not process this data. It is useful to store the name of a physical file or any other string to identify a physical file, email, or data block submitted to the application from some external source to trigger this batch. Note that this is expected to hold something of a few dozen or a few hundred bytes, like a file *name*, not a few megabytes like the contents of a datafile. Example: `"SIP-EOD-2024nov23_2330"`
@@ -620,7 +620,7 @@ func JobManager()
                 endif
             endif
 
-            if thisrow.line == 0 then
+            if thisrow.line == 0 and batch.type == "Q" then
                 //
                 // we are processing a slow query here, not a batch row
                 //
@@ -642,6 +642,17 @@ func JobManager()
             else
                 //
                 // we are processing one record of a batch here
+                //
+                if batch.type != "B" then
+                    //
+                    // this should never happen -- it can only be an Alya bug
+                    //
+                    log the details with CRITICAL priority
+                    set batch.status and batchrows.status to "queued"
+                    continue
+                endif
+                //
+                // do the processing
                 //
                 processorfunc = batchprocessorfuncs[thisrow.app+thisrow.op]
                 //
