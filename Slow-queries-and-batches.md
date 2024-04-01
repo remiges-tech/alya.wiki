@@ -638,6 +638,12 @@ func JobManager()
                     UPDATE the row in batches and in batchrows, set status, result, messages, doneat
                     log the row with INFO priority including app, op, reqID, status
                     update the REDIS status record for this job with 100x the CACHEDUR
+                    sqdetails = load the details of the slow query
+                    err = processorfunc.MarkDone(initblocks[thisrow.app], thisrow.context, thisrow.context,
+                                           sqdetails) 
+                    if err != nil then
+                        log the event with CRITICAL priority
+                    endif
                 endif
             else
                 //
@@ -726,6 +732,12 @@ func JobManager()
             update batches record for onebatch, "status" to "success" or "failed", "doneat" to current timestamp
             commit transaction
             update the status in the REDIS record for this batch with expiry time 100x of usual cache duration
+
+            batchdetails = load the details of the batch
+            err = processorfunc.MarkDone(initblocks[thisrow.app], thisrow.context, thisrow.context, batchdetails) 
+            if err != nil then
+                log the event with CRITICAL priority
+            endif
         endfor each onebatch in batchlist[]
 
         // for each initobj in values_of(initblocks[]) do
