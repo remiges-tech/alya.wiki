@@ -11,9 +11,9 @@ The steps will be as follows:
     1.  Insert a new record in the `batches` table with a unique ID called a "request ID", and insert a new record in the `batchrows` table.
     1.  Respond to the caller with a response which includes the request ID, and asks the caller to "try later".
 1.  The client application then keeps polling the WSC every several seconds, supplying the request ID instead of the original parameters
-1.  In the meanwhile the record in `batchrows` is picked up by one of the asynchronous processing threads in one of the Alya instances in the cluster, and this thread then looks at the message "type" and calls the handler function for that "type" of jobs. The asynchronous threads run a top level function referred to below as a job manager, and this then calls type-specific handler functions. These handler functions are registered with Alya using `RegisterProcessor()` calls.
+1.  In the meanwhile the record in `batchrows` is picked up by one of the asynchronous processing threads in one of the Alya instances in the cluster, and this thread then looks at the "op" field of the record and calls the handler function for that type of "op" (for operation type). The asynchronous threads run a top-level function referred to below as a job manager, and this then calls "op"-specific handler functions. These handler functions are registered with Alya using `RegisterProcessor()` calls.
 1.  The asynchronous thread at some point finishes processing the request, and the handler function returns to the job manager, which updates the record in the `batches` and `batchrows` tables with the appropriate results. Optionally, it also creates blobs, stores them in the object store, and notes their IDs in the `batches` record.
-1.  The next time the client calls the WSC with this request ID, the WSC looks up the record in `batches`, finds that the task is complete, and pulls out the results and sends them to the client.
+1.  The next time the client calls the WSC with this request ID, the WSC looks up the record in `batches`, finds that the task is complete, pulls out the results and sends them to the client.
 
 # Architecture for batch processing
 
@@ -21,7 +21,7 @@ Batches are a set of processing operations where one algorithm is applied to pro
 * distribute the processing operations across many servers if a cluster of servers is available, to complete a large batch in less time
 * track the progress of each unit such that if some of the unit operations are interrupted due to a partial system failure, the batch may be resumed or its unit operations re-distributed to healthy nodes
 
-A slow query, as defined by Alya, is a single operation which may take too long to be executed synchronously in one WSC. (Typical WSC response time expectations are at sub-second levels in most systems in the 21st century.) A batch is a (large) collection of operations, each of which may or may not be fast enough to be executed synchronously in a WSC, but as a whole is too time-taking to be done synchronously and in terms of latency expectations, may be queued and executed in the interests of overall system load equalisation. Therefore, Alya provides a batch processing framework which incidentally is also used for slow queries.
+A slow query, as defined by Alya, is a single operation which may take too long to be executed synchronously in one WSC. (Typical WSC response time expectations are at sub-second levels in most systems in the 21st century.) A batch is a (large) collection of operations, each of which may or may not be fast enough to be executed synchronously in a WSC, but as a whole is too time-taking to be done synchronously and in terms of latency expectations, may be queued and executed to distribute overall system load across servers. Therefore, Alya provides a batch processing framework which incidentally is also used for slow queries.
 
 In the Alya batch processing framework, a WSC (or other component of the application, *e.g.* a CLI program) submits an entire batch to Alya. After this, it polls Alya every several seconds to check if the batch is complete.
 
