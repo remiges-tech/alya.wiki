@@ -1,0 +1,3 @@
+This is a layer on top of any popular open source object store (we use MinIO for our projects). This module allows our business applications to store, track, process and retrieve objects from the object store. The module treats an object as a typeless array of bytes.
+
+It is assumed that the underlying object-store service will allow our framework to attach an arbitrary JSON block as metadata, replace this metadata block, *etc*.
