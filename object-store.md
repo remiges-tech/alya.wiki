@@ -26,7 +26,7 @@ The object store module does not look at these attributes. They are attached wit
 **Request**
 
 ```
-func Alya.ObjectNew(blob, bucket string, isEncoded, compress bool) (id string, nbytes int, err error)
+func Alya.ObjectNew(blob, bucket, info string, isEncoded, compress bool) (id string, nbytes int, err error)
 ```
 where the parameters are as discussed above.
 
@@ -45,3 +45,35 @@ The response will specify:
 * `nbytes`: an integer specifying the uncompressed size of the blob, if the request asked for compression, or the as-is size if no compression was asked for
 * `err`: as usual
 
+### `ObjectInfoUpdate()`
+
+This call will replace any earlier `info` block with a new block. If the new block is an empty JSON block, then the empty JSON block will be stored.
+
+### `ObjectMove()`
+
+This call will take an ID, a source bucket name, and a destination bucket name, and will move the object from one bucket to another. It will first check that the source bucket correctly specifies where the object is currently stored.
+
+### `ObjectInfo()`
+
+This call will take an object ID and return the full contents of the `info` JSON block, plus other variables.
+
+**Request**
+```
+func Alya.ObjectInfo(id, bucket string) (info string, size integer, isCompressed bool, err error)
+```
+
+**Response**
+
+The response will contain
+* `info`: a JSON block with metadata which was passed to the object in `ObjectNew()` or `ObjectInfoUpdate()`
+* `size`: the number of bytes the object will occupy if uncompressed
+* `isCompressed`: boolean, indicating whether the object store module is storing the data in compressed form or raw form
+
+
+### `ObjectGet()`
+
+This call will take an ID and a bucket name and return the object in uncompressed form. This means that if `compress` was set to `true` in the `ObjectNew()` call, then the function will pull out the blob from secondary storage, uncompress it and then return it.
+
+### `ObjectDelete()`
+
+This call will take an ID and a bucket name and delete the object.
