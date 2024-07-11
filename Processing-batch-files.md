@@ -1,6 +1,6 @@
 # Processing batch files
 
-This note does not document any new feature or API. It specifies a SOP by which we feel batch files may be processed in any application which is built on Alya.
+This note does not document any new feature or API. It specifies a SOP by which batch files may be processed in any application which is built on Alya.
 
 Almost all enterprise applications need to accept batch files, check them for syntax and validity, and process them. In Alya, it is recommended that the batch file be converted into an Alya batch, one line of the file becoming one record in the batch. This allows a partially processed batch to be resumed from the point where the last record was completed.
 
