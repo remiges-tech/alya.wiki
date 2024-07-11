@@ -1,0 +1,102 @@
+# Processing batch files
+
+This note does not document any new feature or API. It specifies a SOP by which we feel batch files may be processed in any application which is built on Alya.
+
+Almost all enterprise applications need to accept batch files, check them for syntax and validity, and process them. In Alya, it is recommended that the batch file be converted into an Alya batch, one line of the file becoming one record in the batch. This allows a partially processed batch to be resumed from the point where the last record was completed.
+
+## Three incoming channels for files
+
+Files may be uploaded into the system in three ways:
+* by SCP
+* by an incoming API call whose payload will include a string, which is the contents of the file
+* from the UI, by a human user uploading a file using a browser
+
+The three incoming channels will be processed in the following ways:
+* **SCP**: the file will be stored in an `incoming` directory by the SSHd, and will be picked up by a CLI program. This program will then store the file in an object in the object store and call `bulkfilein_process()`. When calling this function, it will pass the object ID.
+* **API**: the web service which will receive the file contents will call `bulkfilein_process()` and pass the file contents as a string
+* **UI**: the web service which will receive the file contents will call `bulkfilein_process()` and pass the file contents as a string
+
+The web service for the incoming API (for server-to-server calls from external entities) and for the application's UI (for access by front-end code in browsers and apps used by human users of the same organisation) may be the same or very similar. The decision to have a common WS or two separate WS will be taken case-by-case depending on differences in processing and authorization rules.
+
+## `bulkfilein_process()`
+
+This Go function will take
+* a string with the file contents, or an object ID,
+* the (optional) file name, and
+* an enum value for file type
+
+and return `error`.
+
+Internally, it'll be a big case statement keyed by file type, where it will call the `filechkXXX()` function for that type.
+
+```
+if an object ID was given, not a string, then
+    read the object into a string
+endif
+case filetype do
+case filetype 1: call the filechk_type1() function
+case filetype 2: call the filechk_type2() function
+case filetype 3: call the filechk_type3() function
+    :
+    :
+endcase
+if the filechk() function reported "ok" then
+    submit the array of records to a batch using Alya.Batch.Submit() calls
+endif
+if a string was given, not an object ID, then
+    write the string to an object
+endif
+write a record in in_out_files with the object ID, object size, checksum, and
+                status indicating whether the filechk() failed or succeeded
+return
+
+```
+The `Alya.Batch.Submit()` function is documented [here](https://github.com/remiges-tech/alya/wiki/Slow-queries-and-batches#alyabatchsubmit) for reference
+
+## The `filechk()` functions
+
+There will be one `filechk()` function for each file type.
+
+The `filechk()` functions will take as input
+* a string with the file contents
+
+and will return
+* a boolean, `isgood`, to indicate whether the file may be submitted for batch processing or is entirely garbage.
+* the `context` JSON string to pass to `Batch.Submit()`.
+* the `batchinput` array of objects to pass to `Batch.Submit()`.
+* other parameters which are needed to make the calls to `Batch.Submit()`.
+* an object ID of an object containing an error file, in case the error-check failed for any of the lines.
+
+The output parameters `context`, `batchinput`, and other parameters needed for `Batch.Submit()` will be `nil` if `isgood` is `false`. But the output object ID of the error file may be `nil` or may contain a valid object ID with the error file.
+
+If some of the lines are invalid, `isgood` will be `true`, and the `input` array will exclude the faulty rows. In that case, it must be noted that the line numbers specified in the objects of the `input` array **must correspond to the line numbers in the source file** and must not be blindly given as sequential integers.
+
+The value of `isgood` will be `false` only if the file was totally garbage, *e.g.* the number of columns expected per line were not present, *etc*
+
+This function will access Redis to check that there are no duplicates of either the file or any of the rows. It will access Rigel to find out how to connect to Redis. A duplicate row will be treated as a faulty row. A duplicate file will result in `isgood` being set to `false`.
+
+## `register_filechk()`
+
+``` go
+// the FileChk function:
+// INPUT params:
+//     string: file contents
+//     string: object ID of the object which holds the file
+//     string: an optional filename
+// RETURN params:
+//     bool: isgood, 
+//     JSONstr: context, 
+//     []BatchInput_t: batch_input
+//     string: app
+//     string: op 
+//     string: error_file's object ID
+
+type FileChk func(string, string, string) (bool, JSONstr, []BatchInput_t, string, string, string)
+
+//create map to register
+var fileChkMap map[string]FileChk
+
+func RegisterFileChk(filetype string, fileChkFn FileChk) {
+      fileChkMap[filetype] = fileChkFn 
+}
+```
