@@ -35,7 +35,7 @@ Internally, it'll be a big case statement keyed by file type, where it will call
 if an object ID was given in the request, not the file contents, then
     read the object contents into an in-memory string
 endif
-case filetype do
+switch filetype do
 case filetype 1: call the filechk_type1() function
 case filetype 2: call the filechk_type2() function
 case filetype 3: call the filechk_type3() function
