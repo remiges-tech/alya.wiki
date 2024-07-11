@@ -20,7 +20,7 @@ The web service for the incoming API (for server-to-server calls from external e
 
 In our experience, all batch files which are received by any channel need to be archived for audit and forensic purposes. For all such file-storage purposes, Alya recommends the use of an object store instead of a file system. It is also necessary to maintain a batch-files table where the metadata of all such files are maintained, with a pointer to the object in the object store which has the actual contents.
 
-## `bulkfilein_process()`
+## `BulkfileinProcess()`
 
 This Go function will take
 * `file`: a string with the file contents, or an object ID. If it's less than, say 40 chars long, then it's an object ID. Else it's a big string holding the file contents.
@@ -78,14 +78,16 @@ The value of `isgood` will be `false` only if the file was totally garbage, *e.g
 
 This function will access Redis to check that there are no duplicates of either the file or any of the rows. It will access Rigel to find out how to connect to Redis. A duplicate row will be treated as a faulty row. A duplicate file will result in `isgood` being set to `false`.
 
-## `register_filechk()`
+## The `RegisterFilechk()` function
+
+This function will register a file-checking function against each file type. If the application needs to process batch files of 55 types, then 55 file-checking functions will be registered in the system by calling `RegisterFilechk()` 55 times. Later, `BulkfileinProcess()` will look up the correct file-checking function for each file type and call it.
+
+The parameters for the file-checking functions have been discussed earlier. These functions just need to take the file contents and do their checking. They have many return parameters.
 
 ``` go
 // the FileChk function:
-// INPUT params:
+// INPUT param:
 //     string: file contents
-//     string: object ID of the object which holds the file
-//     string: an optional filename
 // RETURN params:
 //     bool: isgood, 
 //     JSONstr: context, 
@@ -94,7 +96,7 @@ This function will access Redis to check that there are no duplicates of either 
 //     string: op 
 //     string: error_file's object ID
 
-type FileChk func(string, string, string) (bool, JSONstr, []BatchInput_t, string, string, string)
+type FileChk func(string) (bool, JSONstr, []BatchInput_t, string, string, string)
 
 //create map to register
 var fileChkMap map[string]FileChk
@@ -103,3 +105,5 @@ func RegisterFileChk(filetype string, fileChkFn FileChk) {
       fileChkMap[filetype] = fileChkFn 
 }
 ```
+
+This `RegisterFileChk()` function maintains the file-type-to-function map in a private global map structure, which is accessed only by `BulkfileinProcess()`.
