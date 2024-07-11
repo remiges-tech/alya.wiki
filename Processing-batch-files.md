@@ -18,20 +18,22 @@ The three incoming channels will be processed in the following ways:
 
 The web service for the incoming API (for server-to-server calls from external entities) and for the application's UI (for access by front-end code in browsers and apps used by human users of the same organisation) may be the same or very similar. The decision to have a common WS or two separate WS will be taken case-by-case depending on differences in processing and authorization rules.
 
+In our experience, all batch files which are received by any channel need to be archived for audit and forensic purposes. For all such file-storage purposes, Alya recommends the use of an object store instead of a file system. It is also necessary to maintain a batch-files table where the metadata of all such files are maintained, with a pointer to the object in the object store which has the actual contents.
+
 ## `bulkfilein_process()`
 
 This Go function will take
-* a string with the file contents, or an object ID,
-* the (optional) file name, and
-* an enum value for file type
+* `file`: a string with the file contents, or an object ID. If it's less than, say 40 chars long, then it's an object ID. Else it's a big string holding the file contents.
+* `filename`: the (optional) file name, and
+* `filetype`: an enum value for file type
 
 and return `error`.
 
 Internally, it'll be a big case statement keyed by file type, where it will call the `filechkXXX()` function for that type.
 
 ```
-if an object ID was given, not a string, then
-    read the object into a string
+if an object ID was given in the request, not the file contents, then
+    read the object contents into an in-memory string
 endif
 case filetype do
 case filetype 1: call the filechk_type1() function
@@ -43,11 +45,12 @@ endcase
 if the filechk() function reported "ok" then
     submit the array of records to a batch using Alya.Batch.Submit() calls
 endif
-if a string was given, not an object ID, then
-    write the string to an object
+if the file contents were given in the request, not an object ID, then
+    write out the file contents into an object in the object store
 endif
-write a record in in_out_files with the object ID, object size, checksum, and
-                status indicating whether the filechk() failed or succeeded
+write a record in the batch-files table with
+        the object ID, object size, checksum, the received-at timestamp, and
+        status indicating whether the filechk() failed or succeeded
 return
 
 ```
