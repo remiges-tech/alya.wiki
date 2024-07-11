@@ -20,6 +20,52 @@ The web service for the incoming API (for server-to-server calls from external e
 
 In our experience, all batch files which are received by any channel need to be archived for audit and forensic purposes. For all such file-storage purposes, Alya recommends the use of an object store instead of a file system. It is also necessary to maintain a batch-files table where the metadata of all such files are maintained, with a pointer to the object in the object store which has the actual contents.
 
+## Handling files received over `scp`
+
+The three modes by which files come in are `scp`, server-to-server API calls, and uploading from a UI screen (which internally becomes a web service call). In the second and third modes, each file and its type are clearly identified by the parameters which are passed with the web service. But in the first mode, files are transferred to a separate server and dumped there, to be picked up by a daemon.
+
+To enable this infrastructure to work, the following setup is recommended:
+* Each counterparty organisation which is expected to submit files by `scp` must be given a separate Unix account, SSH key, and home directory. Therefore, two organisations uploading files using `scp` will not be able to access or overwrite each other's files. Authentication by passwords **must never be used**, only key pairs must be used.
+* Inside each SSH account's home directory, two subdirectories must be created, called `incoming` and `outgoing`, for incoming and outgoing files. All files uploaded to the application will appear in the `incoming` directory.
+* File naming conventions must be followed by each counterparty organisation to indicate the file type and contents, in case one organisation submits many file types.
+
+A daemon program, called `infiled`, will be developed. The source code of the generic portion of this program is part of Alya. The file-check functions and the main program will be written by the application developer.
+
+This daemon program will read a JSON file to map files in the file system's `incoming` directories with file types. Once it finds a file, it will use this map to identify its file type. It will then write the file to the object store and call `BulkfileinProcess()` for the object.
+
+The JSON map will be of the form
+``` json
+"filetypemap": [{
+    "path": "/*/incoming/txnbatch/TXN*.xlsx",
+    "type": "banktxnbatch"
+}, {
+    "path": "/*/incoming/paymtbatch*.csv",
+    "type": "bankpaymtinfo"
+}, {
+    :
+    :
+}]
+```
+Each element in the array will be an object with two fields, `path` and `type`. The `path` will be the regex pattern of all files of a certain type in all directories, and the `type` field will specify the type of the files which match that pattern. 
+
+The `infiled` program will run a Unix `find` command or something similar, once for each element in the `filetypemap` array, and pick up all files it finds more than `INBULKFILE_AGESECS` old which match the `path` pattern, and process them.
+```
+for each element in filetypemap do
+    filelist = find all files which match the path pattern of the element
+    for each file in file list do
+        create an object in the "incoming" bucket in the object store
+        call BulkfileinProcess() with the file and filetype
+        if BulkfileinProcess() fails then
+            move the object to the "failed" bucket in the object store
+        endif
+        delete the file
+    endfor
+endfor
+```
+The daemon will repeat this loop within an outer loop which will run infinitely, at intervals of `INBULKFILE_SLEEPSEC` seconds.
+
+In this approach, whether a file is successfully queued for batch processing or fails to be processed, the file is deleted from the file system and is stored somewhere in the object store.
+
 ## `BulkfileinProcess()`
 
 This Go function will take
@@ -62,6 +108,7 @@ There will be one `filechk()` function for each file type.
 
 The `filechk()` functions will take as input
 * a string with the file contents
+* a string with the name of the submitted file
 
 and will return
 * a boolean, `isgood`, to indicate whether the file may be submitted for batch processing or is entirely garbage.
@@ -88,6 +135,7 @@ The parameters for the file-checking functions have been discussed earlier. Thes
 // the FileChk function:
 // INPUT param:
 //     string: file contents
+//     string: file name
 // RETURN params:
 //     bool: isgood, 
 //     JSONstr: context, 
@@ -96,7 +144,7 @@ The parameters for the file-checking functions have been discussed earlier. Thes
 //     string: op 
 //     string: error_file's object ID
 
-type FileChk func(string) (bool, JSONstr, []BatchInput_t, string, string, string)
+type FileChk func(string, string) (bool, JSONstr, []BatchInput_t, string, string, string)
 
 //create map to register
 var fileChkMap map[string]FileChk
