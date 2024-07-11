@@ -66,6 +66,17 @@ The daemon will repeat this loop within an outer loop which will run infinitely,
 
 In this approach, whether a file is successfully queued for batch processing or fails to be processed, the file is deleted from the file system and is stored somewhere in the object store.
 
+The source code for `infiled` will be in two parts:
+* generic code which will be part of Alya, in the package `Alya.Batch`
+* application-specific code which will be written by the application dev team.
+
+The `main()` function will be written by the application dev team and will contain
+* calls to `RegisterFileChk()`,
+* calls to various functions to set various configuration parameters of `infiled`, and
+* finally, a call to `Alya.Batch.InfiledLoop()`
+
+The binary for `infiled` will be built by linking the `main()` function, all the source files of the various file-checking functions, and `Alya.Batch`. The function `Alya.Batch.InfiledLoop()` will never return.
+
 ## `BulkfileinProcess()`
 
 This Go function will take
