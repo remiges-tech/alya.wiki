@@ -72,7 +72,7 @@ The `data` block is an object, not an array. And the `messages` array is always 
 
 In the `messages` array, the two mandatory fields are:
 * `errcode`: a one-word string, all lower-case, giving the error code for the error. The list of error codes the system can send back is listed in the error dictionary. This code is useful for the client code programmer or front-end programmer -- she can see from the value of `errcode` what was the broad nature of the error, and take action. For instance, some types of error codes indicate internal system errors or statuses, like `auth` or `trylater`, whereas a lot of other error codes indicate errors in user-submitted data. The front-end code can distinguish these errors into these categories and act accordingly.
-* `msgcode`: an integer, giving the index for the error message in human readable form. This index, combined with the language code the client software will apply based on the language being used in the front-end, will be used to pull out a message template string from a message dictionary. If, for instance, six languages are being supported by the front-end, then there will be six versions of errid `235` in the six languages.
+* `msgid`: an integer, giving the index for the error message in human readable form. This index, combined with the language code the client software will apply based on the language being used in the front-end, will be used to pull out a message template string from a message dictionary. If, for instance, six languages are being supported by the front-end, then there will be six versions of `msgid` `235` in the six languages.
 
 The other two fields in each `messages` element are optional.
 * `field`: gives a field name, indicating a field in the request which triggered the error. If the error is not field-specific, then this attribute will be omitted, *e.g.* in the case of `trylater` or `auth` errors.
@@ -82,7 +82,7 @@ And example of an error message object:
 ``` json
     {
         "errcode": "toobig",
-        "msgcode": 235,
+        "msgid": 235,
         "field": "maxdelay",
         "vals": [ "7", "3" ]
     }
@@ -128,7 +128,7 @@ A second example:
 ``` json
     {
         "errcode": "missing",
-        "msgcode": 45,
+        "msgid": 45,
         "field": "fullname"
     }
 ```
@@ -142,15 +142,15 @@ Mandatory field @<field>@ missing
 Each error reported has two parts:
 
 * the error code: `errcode`
-* the human readable error message: `msgcode`, `field`, `vals`
+* the human readable error message: `msgid`, `field`, `vals`
 
 The `errcode` is always going to be one word, always in lower case English, with letters, digits, and/or underscore characters.
 
 The `errcode` is the real indicator of the type of error, and is supposed to be used by the client code. It may handle the error, it may retry the operation, it may branch into a different path in the code, it may select a message to show the end-user, _etc_, as needed. And the code may also look at the value of `field` to understand whether the error was specific to a field or an overall error. The front-end programmer may choose to design his UI such that field-specific errors are displayed on the screen just below the corresponding input fields, in small red text, and so on.
 
-The human readable error message, constructed out of the 3-tuple `(msgcode,field,vals)`, is supplied to the client code to use at its discretion. It may choose to display this message as-is to the human user, or log it using Sentry, or just ignore it and show a totally different message instead, as business logic and error handling strategy dictates. Some errors like `authexp` (see below) do not require any action on the human user's part -- they will just trigger a transparent re-generation of a new access token.
+The human readable error message, constructed out of the 3-tuple `(msgid,field,vals)`, is supplied to the client code to use at its discretion. It may choose to display this message as-is to the human user, or log it using Sentry, or just ignore it and show a totally different message instead, as business logic and error handling strategy dictates. Some errors like `authexp` (see below) do not require any action on the human user's part -- they will just trigger a transparent re-generation of a new access token.
 
-In multi-lingual user interfaces, the error message must be indexed to the combination of `(language, msgcode)` and the appropriate language-specific error message must be selected from a table and displayed to end-users. The responsibility of designing and selecting meaningful error messages in the correct language lies with the front-end software. The front-end software dev team must build error message tables in each supported language. **Why?** Because the server-side code does not need or use the language-specific errors -- these language-specific things are only for the benefit of the humans who use the front-end.
+In multi-lingual user interfaces, the error message must be indexed to the combination of `(language, msgid)` and the appropriate language-specific error message must be selected from a table and displayed to end-users. The responsibility of designing and selecting meaningful error messages in the correct language lies with the front-end software. The front-end software dev team must build error message tables in each supported language. **Why?** Because the server-side code does not need or use the language-specific errors -- these language-specific things are only for the benefit of the humans who use the front-end.
 
 Common error codes are:
 * `authn`: for login calls, this means that credentials are invalid. This error is returned by a web service when a JWT (access token) is invalid, malformed, missing, or fails the signature verification.
