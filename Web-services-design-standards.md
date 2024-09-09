@@ -56,12 +56,12 @@ For errors, the JSON structure to be returned must be language independent, so t
     "data": {},
     "messages": [{
         "errcode": "toobig",
-        "msgcode": 235,
+        "msgid": 235,
         "field": "maxdelay",
         "vals": [ "7", "3" ]
     }, {
         "errcode": "missing",
-        "msgcode": 45,
+        "msgid": 45,
         "field": "fullname"
     }]
 }
@@ -71,7 +71,7 @@ The `data` block is empty in case of errors, and the error messages will be list
 The `data` block is an object, not an array. And the `messages` array is always an array, never an object.
 
 In the `messages` array, the two mandatory fields are:
-* `errcode`: a one-word string, all lower-case, giving the error code for the error. The list of error codes the system can send back is listed in the error dictionary. This code is useful for the client code programmer or front-end programmer -- she can see from the value of `errcode` what was the broad nature of the error, and take action. For instance, some types of error codes indicate internal system errors or statuses, like `auth` or `trylater`, whereas a lot of other error codes indicate errors in user-submitted data. The front-end code can distinguish these errors into these categories and act accordingly.
+* `errcode`: a one-word string, all lower-case, giving the error code for the error. The list of error codes the system can send back is listed in the error code dictionary. This code is useful for the client code programmer or front-end programmer -- she can see from the value of `errcode` what was the broad nature of the error, and take action. For instance, some types of error codes indicate internal system errors or statuses, like `auth` or `trylater`, whereas a lot of other error codes indicate errors in user-submitted data. The front-end code can distinguish these errors into these categories and act accordingly.
 * `msgid`: an integer, giving the index for the error message in human readable form. This index, combined with the language code the client software will apply based on the language being used in the front-end, will be used to pull out a message template string from a message dictionary. If, for instance, six languages are being supported by the front-end, then there will be six versions of `msgid` `235` in the six languages.
 
 The other two fields in each `messages` element are optional.
