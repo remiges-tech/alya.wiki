@@ -407,7 +407,7 @@ The response will have a non-`nil` value for `err` if there was some system erro
 This function is useful if a batch needs to be aborted after it has been submitted.
 
 ``` golang
-func (jm *JobManager) BatchAbort(batchID string) (err error)
+func (jm *JobManager) BatchAbort(batchID string) (status batchsqlc.StatusEnum, nsuccess, nfailed, naborted int, err error)
 ```
 **Request**
 
@@ -438,7 +438,12 @@ set the REDIS batch status record for this batch to "aborted" with an expiry tim
 
 **Response**
 
-The response will have `err` set to `nil` if all goes well, else will have some non-`nil` value otherwise. One cannot abort a completed batch, *i.e.* a batch where `doneat` has been set.
+The function returns the following values:
+* `status`: The final status of the batch after the abort operation
+* `nsuccess`: The count of rows that were successfully processed before the abort
+* `nfailed`: The count of rows that failed before the abort
+* `naborted`: The count of rows that were aborted
+* `err`: Will be set to `nil` if all goes well, else will have some non-`nil` value. One cannot abort a completed batch, *i.e.* a batch where `doneat` has been set.
 
 # Callback functions
 
