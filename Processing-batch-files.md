@@ -67,7 +67,7 @@ The daemon will repeat this loop within an outer loop which will run infinitely,
 In this approach, whether a file is successfully queued for batch processing or fails to be processed, the file is deleted from the file system and is stored somewhere in the object store.
 
 The source code for `infiled` will be in two parts:
-* generic code which will be part of Alya, in the package `Alya.Batch`
+* generic code which will be part of Alya, in the jobs package
 * application-specific code which will be written by the application dev team.
 
 The `main()` function will be written by the application dev team and will contain
@@ -75,7 +75,7 @@ The `main()` function will be written by the application dev team and will conta
 * calls to various functions to set various configuration parameters of `infiled`, and
 * finally, a call to `Alya.Batch.InfiledLoop()`
 
-The binary for `infiled` will be built by linking the `main()` function, all the source files of the various file-checking functions, and `Alya.Batch`. The function `Alya.Batch.InfiledLoop()` will never return.
+The binary for `infiled` will be built by linking the `main()` function, all the source files of the various file-checking functions, and the Alya jobs package. The function `InfiledLoop()` will never return.
 
 ## `BulkfileinProcess()`
 
@@ -100,7 +100,7 @@ case filetype 3: call the filechk_type3() function
     :
 endcase
 if the filechk() function reported "ok" then
-    submit the array of records to a batch using Alya.Batch.Submit() calls
+    submit the array of records to a batch using JobManager.BatchSubmit() calls
 endif
 if the file contents were given in the request, not an object ID, then
     write out the file contents into an object in the object store
@@ -111,7 +111,7 @@ write a record in the batch-files table with
 return
 
 ```
-The `Alya.Batch.Submit()` function is documented [here](https://github.com/remiges-tech/alya/wiki/Slow-queries-and-batches#alyabatchsubmit) for reference
+The `JobManager.BatchSubmit()` function is documented [here](https://github.com/remiges-tech/alya/wiki/Slow-queries-and-batches#alyabatchsubmit) for reference
 
 ## The `filechk()` functions
 
@@ -123,12 +123,12 @@ The `filechk()` functions will take as input
 
 and will return
 * a boolean, `isgood`, to indicate whether the file may be submitted for batch processing or is entirely garbage.
-* the `context` JSON string to pass to `Batch.Submit()`.
-* the `batchinput` array of objects to pass to `Batch.Submit()`.
-* other parameters which are needed to make the calls to `Batch.Submit()`.
+* the `context` JSON string to pass to `JobManager.BatchSubmit()`.
+* the `batchinput` array of objects to pass to `JobManager.BatchSubmit()`.
+* other parameters which are needed to make the calls to `JobManager.BatchSubmit()`.
 * an object ID of an object containing an error file, in case the error-check failed for any of the lines.
 
-The output parameters `context`, `batchinput`, and other parameters needed for `Batch.Submit()` will be `nil` if `isgood` is `false`. But the output object ID of the error file may be `nil` or may contain a valid object ID with the error file.
+The output parameters `context`, `batchinput`, and other parameters needed for `JobManager.BatchSubmit()` will be `nil` if `isgood` is `false`. But the output object ID of the error file may be `nil` or may contain a valid object ID with the error file.
 
 If some of the lines are invalid, `isgood` will be `true`, and the `input` array will exclude the faulty rows. In that case, it must be noted that the line numbers specified in the objects of the `input` array **must correspond to the line numbers in the source file** and must not be blindly given as sequential integers.
 

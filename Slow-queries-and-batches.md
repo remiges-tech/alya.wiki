@@ -11,7 +11,7 @@ The steps will be as follows:
     1.  Insert a new record in the `batches` table with a unique ID called a "request ID", and insert a new record in the `batchrows` table.
     1.  Respond to the caller with a response which includes the request ID, and asks the caller to "try later".
 1.  The client application then keeps polling the WSC every several seconds, supplying the request ID instead of the original parameters
-1.  In the meanwhile the record in `batchrows` is picked up by one of the asynchronous processing threads in one of the Alya instances in the cluster, and this thread then looks at the "op" field of the record and calls the handler function for that type of "op" (for operation type). The asynchronous threads run a top-level function referred to below as a job manager, and this then calls "op"-specific handler functions. These handler functions are registered with Alya using `RegisterProcessor()` calls.
+1.  In the meanwhile the record in `batchrows` is picked up by one of the asynchronous processing threads in one of the Alya instances in the cluster, and this thread then looks at the "op" field of the record and calls the handler function for that type of "op" (for operation type). The asynchronous threads run a top-level function referred to below as a job manager, and this then calls "op"-specific handler functions. These handler functions are registered with Alya using `JobManager.RegisterProcessorSlowQuery()` or `JobManager.RegisterProcessorBatch()` calls.
 1.  The asynchronous thread at some point finishes processing the request, and the handler function returns to the job manager, which updates the record in the `batches` and `batchrows` tables with the appropriate results. Optionally, it also creates blobs, stores them in the object store, and notes their IDs in the `batches` record.
 1.  The next time the client calls the WSC with this request ID, the WSC looks up the record in `batches`, finds that the task is complete, pulls out the results and sends them to the client.
 
@@ -38,7 +38,7 @@ In case it was not clear till now, note that these database tables will be in a 
 This table will contain
 * `id`: mandatory, a unique ID of the request or batch. Typically, this will be a UUID which the WSC will generate and insert
 * `app`: mandatory, one-word string following the syntax rules of PL identifiers, all lower-case, identifying the application which this request belongs to. This allows the batch processing framework to be a shared service serving multiple applications.
-* `op`: mandatory, string, which names one of the different processing functions which are registered with this framework. (A processing function may be registered with the framework by a call to `Alya.SlowQuery.RegisterProcessor()` or `Alya.Batch.RegisterProcessor()` by the application code.) If the application has three types of slow queries, then this field will have one of their three names. `op` means `operation`, and identifies which operation this request is asking to be performed. These operation names will be single-word, all-lower-case, corresponding to the syntax rules of identifiers in modern PL.
+* `op`: mandatory, string, which names one of the different processing functions which are registered with this framework. (A processing function may be registered with the framework by a call to `JobManager.RegisterProcessorSlowQuery()` or `JobManager.RegisterProcessorBatch()` by the application code.) If the application has three types of slow queries, then this field will have one of their three names. `op` means `operation`, and identifies which operation this request is asking to be performed. These operation names will be single-word, all-lower-case, corresponding to the syntax rules of identifiers in modern PL.
 * `type`: mandatory, single character, `Q` for slow query, `B` for batch.
 * `context`: mandatory, a JSON block containing the user identity information and other context information if any. May be empty block.
 * `inputfile`: optional, string, filename. May be any string, Alya does not process this data. It is useful to store the name of a physical file or any other string to identify a physical file, email, or data block submitted to the application from some external source to trigger this batch. Note that this is expected to hold something of a few dozen or a few hundred bytes, like a file *name*, not a few megabytes like the contents of a datafile. Example: `"SIP-EOD-2024nov23_2330"`
@@ -104,12 +104,12 @@ This API defines the functions exported by the Go library which will be used by 
 type JSONstr string
 ```
 
-## `Alya.SlowQuery.Submit()`
+## `JobManager.SlowQuerySubmit()`
 
 This function used by the application code to submit a slow query to the batch processing framework.
 
 ``` golang
-func (S SlowQuery) Submit(app, op string, context, input JSONstr)
+func (jm *JobManager) SlowQuerySubmit(app, op string, context, input JSONstr)
         (reqID string, err error)
 ```
 
@@ -134,7 +134,7 @@ This function will generate a unique request ID, write a record in `batches` wit
 
 The `err` object will carry various errors including errors in the input parameters, errors due to component failure (*e.g.* database access failure, *etc*) and so on.
 
-## `Alya.SlowQuery.Done()`
+## `JobManager.SlowQueryDone()`
 
 This function is used by the application code to check if a slow query is complete or not. This is a polling request, and ideally must be called only at intervals of several seconds.
 
@@ -149,7 +149,7 @@ const(
     BatchFailed
     BatchAborted
 )
-func (S SlowQuery) Done(reqID string)
+func (jm *JobManager) SlowQueryDone(reqID string)
             (status BatchStatus_t, result JSONstr, messages []Alya.ErrorMessage, outputfiles map[string]string, err error)
 ```
 
@@ -192,12 +192,12 @@ return
 ```
 The slow query may return files, either *via* a shared object store or *via* a shared file system, and just include the file path or object ID in the `result`.
 
-## `Alya.SlowQuery.Abort()`
+## `JobManager.SlowQueryAbort()`
 
 This function is useful when an application has fired a slow query and realises that there is no need for the query to be processed.
 
 ``` golang
-func (S SlowQuery) Abort(reqID string) (err error)
+func (jm *JobManager) SlowQueryAbort(reqID string) (err error)
 ```
 **Request**
 
@@ -213,7 +213,7 @@ Set the REDIS batch status record for this batch to `aborted` if the records in 
 
 If there was any systems failure or if the request ID was invalid, then `err` will have a non-`nil` value. Else all will be well.
 
-## `Alya.SlowQuery.List()`
+## `JobManager.SlowQueryList()` (Not Implemented)
 
 List all the slow queries currently being processed or processed in the past against a specific `app`.
 
@@ -224,9 +224,11 @@ type SlowQueryDetails_t struct {
     reqat, doneat             time.Time
     outputfiles               map[string]string
 }
-func (S SlowQuery) List(app, op string, age int)
+func (jm *JobManager) SlowQueryList(app, op string, age int)
         (sqlist []SlowQueryDetails_t, err error)
 ```
+
+**Note**: This function is not currently implemented in the code.
 
 **Request**
 
@@ -243,7 +245,7 @@ The call will pull out details from the `batches` table for all matching records
 
 The response will have a non-`nil` value for `err` if there was some system error like a database access error. Else, the array `sqlist` will have zero or more entries.
 
-## `Alya.Batch.Submit()`
+## `JobManager.BatchSubmit()`
 
 This function is used by the application code to submit a batch to the batch processing framework.
 
@@ -252,7 +254,7 @@ type BatchInput_t struct {
     lineno int
     input JSONstr
 }
-func (B Batch) Submit(app, op string, context JSONstr, batchinput []BatchInput_t, waitabit bool)
+func (jm *JobManager) BatchSubmit(app, op string, context JSONstr, batchinput []BatchInput_t, waitabit bool)
         (batchID string, err error)
 ```
 where
@@ -270,16 +272,16 @@ The status of the `batches` record will be set to `wait` if `waitabit` is `true`
 
 The response will include the batch ID if `err` is `nil`.
 
-## `Alya.Batch.Append()`
+## `JobManager.BatchAppend()`
 
-This function is used by the application code as a follow-up to `Alya.Batch.Submit()` for long batches where the setting up the batch in multiple rounds is easier.
+This function is used by the application code as a follow-up to `JobManager.BatchSubmit()` for long batches where the setting up the batch in multiple rounds is easier.
 
 ``` golang
 type BatchInput_t struct {
     lineno int
     input JSONstr
 }
-func (B Batch) Submit(batchID string, batchinput []BatchInput_t, waitabit bool)
+func (jm *JobManager) BatchAppend(batchID string, batchinput []BatchInput_t, waitabit bool)
         (batchID string, nrows int, err error)
 ```
 where
@@ -297,12 +299,12 @@ Once this is done, the status of the `batches` record will be changed from `wait
 
 The response will include the batch ID and total count of rows in `batchrows`, if `err` is `nil`.
 
-## `Alya.Batch.WaitOff()`
+## `JobManager.WaitOff()`
 
 This call sets the status of a batch from `wait` to `queued`.
 
 ``` golang
-func (B Batch) WaitOff(batchID string) (batchID string, nrows int, err error)
+func (jm *JobManager) WaitOff(batchID string) (batchID string, nrows int, err error)
 ```
 
 **Request**
@@ -319,7 +321,7 @@ If the status of the row is already `queued`, the call will just return success.
 
 The batch ID and the total number of rows in `batchrows` against this batch will be returned, if `err` is `nil`.
 
-## `Alya.Batch.Done()`
+## `JobManager.BatchDone()`
 
 This function will be used by the application code to poll the batch processing framework and check if a specific batch is complete or not. Calling this function does not change any state of any processing or data, other than the occasional insertion of a cache entry.
 
@@ -329,7 +331,7 @@ type BatchOutput_t struct {
     status   BatchStatus_t
     res, messages JSONstr
 }
-func (B Batch) Done(batchID string)
+func (jm *JobManager) BatchDone(batchID string)
             (status BatchStatus_t, batchOutput []BatchOutput_t, outputFiles map[string]string, 
              nsuccess, nfailed, naborted int,
              err error)
@@ -367,7 +369,7 @@ The return parameters are
   * `nsuccess`, `nfailed` and `naborted` will carry counts of how many records of each status are there in the result set. `naborted` will have value `0` unless the overall `status` is `BatchAborted`.
 * `err` will indicate the presence of any critical system error which prevented the function call from completing cleanly, or basic input error like invalid batch ID.
 
-## `Alya.Batch.List()`
+## `JobManager.BatchList()` (Not Implemented)
 
 List all the batches currently being processed or processed in the past against a specific `app`.
 
@@ -379,9 +381,11 @@ type BatchDetails_t struct {
     outputfiles               map[string]string
     nrows, nsuccess, nfailed, naborted   int
 }
-func (B Batch) List(app, op string, age int)
+func (jm *JobManager) BatchList(app, op string, age int)
         (batchlist []BatchDetails_t, err error)
 ```
+
+**Note**: This function is not currently implemented in the code.
 
 **Request**
 
@@ -398,12 +402,12 @@ The call will pull out details from the `batches` table for all matching records
 
 The response will have a non-`nil` value for `err` if there was some system error like a database access error. Else, the array `batchlist` will have zero or more entries.
 
-## `Alya.Batch.Abort()`
+## `JobManager.BatchAbort()`
 
 This function is useful if a batch needs to be aborted after it has been submitted.
 
 ``` golang
-func (B Batch) Abort(batchID string) (err error)
+func (jm *JobManager) BatchAbort(batchID string) (err error)
 ```
 **Request**
 
@@ -453,9 +457,9 @@ type BatchProcessor interface {
              blobRows map[string]string, err error)
     func MarkDone(InitBlock any, context JSONstr, batch BatchDetails_t) (err error)
 }
-func (s SlowQuery) RegisterProcessor(app string, op string, p SlowQueryProcessor)
+func (jm *JobManager) RegisterProcessorSlowQuery(app string, op string, p SlowQueryProcessor)
             (err error)
-func (b Batch)     RegisterProcessor(app string, op string, p BatchProcessor)
+func (jm *JobManager) RegisterProcessorBatch(app string, op string, p BatchProcessor)
             (err error)
 ```
 The application code will need to include an implementation of the `SlowQueryProcessor` or `BatchProcessor` interface for every processing function it requires.
@@ -476,7 +480,7 @@ The function will return
 * (for batches) `blobrows`: a hashmap of logical file names and the strings to be added to those files at the end of the full batch, to create output files. May be `nil` if this row of the batch does not contribute any lines to any output files.
 * `err`: will be `nil` in typical cases when there were no system errors, and will carry an error if the call could not complete correctly. NOTE that the errors reported by this parameter are not at all related to the errors reported by `messages`. If `err` is not `nil`, it must be assumed that `resultJSON` and `messages` both may be half-complete, or undefined, or useless. They must not be processed at all.
 
-The `SlowQuery.RegisterProcessor()` and `Batch.RegisterProcessor()` functions allow the business application to register their processor functions at startup time. If there are five kinds of batches and three kinds of slow queries in a business application, then five calls will be made to `Batch.RegisterProcessor()` and three to `SlowQuery.RegisterProcessor()` at startup, in each program running these asynchronous threads. This means that there must be eight different `types` defined in the code which implement the `SlowQueryProcessor` or `BatchProcessor` interface.
+The `JobManager.RegisterProcessorSlowQuery()` and `JobManager.RegisterProcessorBatch()` functions allow the business application to register their processor functions at startup time. If there are five kinds of batches and three kinds of slow queries in a business application, then five calls will be made to `JobManager.RegisterProcessorBatch()` and three to `JobManager.RegisterProcessorSlowQuery()` at startup, in each program running these asynchronous threads. This means that there must be eight different `types` defined in the code which implement the `SlowQueryProcessor` or `BatchProcessor` interface.
 
 ## The MarkDone functions
 
@@ -484,7 +488,7 @@ These callback functions will be called by the job manager whenever a slow query
 
 Any type which implements the `SlowQueryProcessor` or `BatchProcessor` interface must provide a method called `MarkDone()`. For a slow query, its `MarkDone()` callback will be called when the slow query completes.
 
-What this function will do is decided by the business application developer. The function may make entries in databases, send out alerts, push out output files to remote locations, *etc*. It is possible for a business application to design its batch processing such that it does not call `SlowQuery.Done()` or `Batch.Done()` at all, and instead, just depends on the `Markdone()` callback functions to handle the post-processing steps. It may also choose to use both the `Done()` polling and the `MarkDone()` callbacks, in any combination necessary.
+What this function will do is decided by the business application developer. The function may make entries in databases, send out alerts, push out output files to remote locations, *etc*. It is possible for a business application to design its batch processing such that it does not call `JobManager.SlowQueryDone()` or `JobManager.BatchDone()` at all, and instead, just depends on the `Markdone()` callback functions to handle the post-processing steps. It may also choose to use both the `Done()` polling and the `MarkDone()` callbacks, in any combination necessary.
 
 ## The initializer functions
 
