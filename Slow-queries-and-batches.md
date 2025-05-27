@@ -454,7 +454,7 @@ type SlowQueryProcessor interface {
     func DoSlowQuery(InitBlock any, context JSONstr, input JSONstr)
             (status BatchStatus_t, result JSONstr, messages []ErrorMessage,
              outputFiles map[string]string, err error)
-    func MarkDone(InitBlock any, context JSONstr, sq SlowQueryDetails_t) (err error)
+    func MarkDone(InitBlock any, context JSONstr, sq BatchDetails_t) (err error)
 }
 type BatchProcessor interface {
     func DoBatchJob(InitBlock any, context JSONstr, line int, input JSONstr)
