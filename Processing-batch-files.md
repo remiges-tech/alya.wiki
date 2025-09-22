@@ -67,7 +67,7 @@ The daemon will repeat this loop within an outer loop which will run infinitely,
 In this approach, whether a file is successfully queued for batch processing or fails to be processed, the file is deleted from the file system and is stored somewhere in the object store.
 
 The source code for `infiled` will be in two parts:
-* generic code which will be part of Alya, in the jobs package
+* generic code which will be part of Alya, in the package `Alya.Batch`
 * application-specific code which will be written by the application dev team.
 
 The `main()` function will be written by the application dev team and will contain
@@ -75,21 +75,23 @@ The `main()` function will be written by the application dev team and will conta
 * calls to various functions to set various configuration parameters of `infiled`, and
 * finally, a call to `Alya.Batch.InfiledLoop()`
 
-The binary for `infiled` will be built by linking the `main()` function, all the source files of the various file-checking functions, and the Alya jobs package. The function `InfiledLoop()` will never return.
+The binary for `infiled` will be built by linking the `main()` function, all the source files of the various file-checking functions, and `Alya.Batch`. The function `Alya.Batch.InfiledLoop()` will never return.
 
 ## `BulkfileinProcess()`
 
 This Go function will take
-* `file`: a string with the file contents, or an object ID. If it's less than, say 40 chars long, then it's an object ID. Else it's a big string holding the file contents.
-* `filename`: the (optional) file name, and
+* `file`: a string with the file contents, or an object ID
+* `filename`: the (optional) file name
 * `filetype`: an enum value for file type
+* `batchctx`: a JSONstr containing context information to pass through to the file checking function
+* `isObjectID`: a boolean that explicitly indicates whether `file` parameter contains an object ID (true) or file contents (false)
 
-and return `error`.
+and return `(string, error)` where the string is the batch ID for tracking.
 
 Internally, it'll be a big case statement keyed by file type, where it will call the `filechkXXX()` function for that type.
 
 ```
-if an object ID was given in the request, not the file contents, then
+if isObjectID is true then
     read the object contents into an in-memory string
 endif
 switch filetype do
@@ -100,7 +102,7 @@ case filetype 3: call the filechk_type3() function
     :
 endcase
 if the filechk() function reported "ok" then
-    submit the array of records to a batch using JobManager.BatchSubmit() calls
+    submit the array of records to a batch using Alya.Batch.Submit() calls
 endif
 if the file contents were given in the request, not an object ID, then
     write out the file contents into an object in the object store
@@ -111,7 +113,7 @@ write a record in the batch-files table with
 return
 
 ```
-The `JobManager.BatchSubmit()` function is documented [here](https://github.com/remiges-tech/alya/wiki/Slow-queries-and-batches#alyabatchsubmit) for reference
+The `Alya.Batch.Submit()` function is documented [here](https://github.com/remiges-tech/alya/wiki/Slow-queries-and-batches#alyabatchsubmit) for reference
 
 ## The `filechk()` functions
 
@@ -120,21 +122,30 @@ There will be one `filechk()` function for each file type.
 The `filechk()` functions will take as input
 * a string with the file contents
 * a string with the name of the submitted file
+* a JSONstr with batch context information
 
 and will return
 * a boolean, `isgood`, to indicate whether the file may be submitted for batch processing or is entirely garbage.
-* the `context` JSON string to pass to `JobManager.BatchSubmit()`.
-* the `batchinput` array of objects to pass to `JobManager.BatchSubmit()`.
-* other parameters which are needed to make the calls to `JobManager.BatchSubmit()`.
+* the `context` JSON string to pass to `Batch.Submit()`.
+* the `batchinput` array of objects to pass to `Batch.Submit()`.
+* other parameters which are needed to make the calls to `Batch.Submit()`.
 * an object ID of an object containing an error file, in case the error-check failed for any of the lines.
 
-The output parameters `context`, `batchinput`, and other parameters needed for `JobManager.BatchSubmit()` will be `nil` if `isgood` is `false`. But the output object ID of the error file may be `nil` or may contain a valid object ID with the error file.
+The output parameters `context`, `batchinput`, and other parameters needed for `Batch.Submit()` will be `nil` if `isgood` is `false`. But the output object ID of the error file may be `nil` or may contain a valid object ID with the error file.
 
 If some of the lines are invalid, `isgood` will be `true`, and the `input` array will exclude the faulty rows. In that case, it must be noted that the line numbers specified in the objects of the `input` array **must correspond to the line numbers in the source file** and must not be blindly given as sequential integers.
 
 The value of `isgood` will be `false` only if the file was totally garbage, *e.g.* the number of columns expected per line were not present, *etc*
 
 This function will access Redis to check that there are no duplicates of either the file or any of the rows. It will access Rigel to find out how to connect to Redis. A duplicate row will be treated as a faulty row. A duplicate file will result in `isgood` being set to `false`.
+
+## Configuration
+
+The FileXfr system can be configured using `FileXfrConfig` which includes:
+
+* `MaxObjectIDLength`: Sets the maximum length for object IDs in the object store. Object IDs are derived from sanitized filenames and truncated to this length. Default: 500 characters. S3/MinIO limit is 1024 bytes.
+* `IncomingBucket`: The bucket name for storing incoming files. Default: "incoming"
+* `FailedBucket`: The bucket name for storing files that failed processing. Default: "failed"
 
 ## The `RegisterFilechk()` function
 
@@ -147,15 +158,16 @@ The parameters for the file-checking functions have been discussed earlier. Thes
 // INPUT param:
 //     string: file contents
 //     string: file name
+//     JSONstr: batch context (for passing context information)
 // RETURN params:
-//     bool: isgood, 
-//     JSONstr: context, 
+//     bool: isgood,
+//     JSONstr: context,
 //     []BatchInput_t: batch_input
 //     string: app
-//     string: op 
+//     string: op
 //     string: error_file's object ID
 
-type FileChk func(string, string) (bool, JSONstr, []BatchInput_t, string, string, string)
+type FileChk func(string, string, JSONstr) (bool, JSONstr, []BatchInput_t, string, string, string)
 
 //create map to register
 var fileChkMap map[string]FileChk
